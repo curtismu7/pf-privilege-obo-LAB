@@ -14,8 +14,9 @@ beforeAll(() => {
 afterEach(() => { cleanup(); localStorage.removeItem("pfo.story.view"); });
 
 const j = (body, status = 200) => Promise.resolve({ ok: status < 400, status, json: () => Promise.resolve(body) });
-function stubFetch() {
+function stubFetch({ infoFails = false } = {}) {
   global.fetch = (path) => {
+    if (path === "/api/info" && infoFails) return Promise.reject(new TypeError("Failed to fetch"));
     if (path === "/api/catalog") return j({ steps: [], scenarios: [{ id: "happy-read", label: "Happy", tool: "T", scope: "mcp", expect: "allow" }], issues: [], does: [], cant: [] });
     if (path === "/api/info") return j({ source: "mock", realAvailable: false });
     return j({}, 404);
@@ -35,5 +36,13 @@ describe("modal and Story", () => {
     stubFetch();
     render(<App />);
     expect(await screen.findByTestId("mode-modal")).toBeTruthy();
+  });
+
+  it("no modal when /api/info fails: the mode is not known, so neither word is shown", async () => {
+    stubFetch({ infoFails: true });
+    render(<App />);
+    await waitFor(() => expect(screen.getByTestId("scenario-picker")).toBeTruthy());
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByTestId("mode-modal")).toBeNull();
   });
 });

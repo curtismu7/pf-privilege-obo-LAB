@@ -162,11 +162,13 @@ describe("Real mode in the app", () => {
     render(<App />);
     await waitFor(() => expect(screen.getByTestId("real-obo")).toBeTruthy());
     expect(screen.queryByTestId("scenario-picker")).toBeNull();
-    // Mock first, REAL once /api/info has answered (the mode is read from the server).
+    // No modal until /api/info has answered, then REAL (the mode is read from the server).
     await waitFor(() => expect(screen.getByTestId("mode-modal").getAttribute("data-mode")).toBe("real"));
     expect(screen.getByTestId("mode-modal").textContent).toMatch(/REAL/);
     expect(screen.getByTestId("mode-modal").textContent).toMatch(/live calls/i);
     expect(screen.getByTestId("mode-modal").textContent).toMatch(/secrets are never shown/);
+    expect(screen.getByTestId("mode-modal").textContent).toMatch(/real sign-in as the person in this lab's \.env/);
+    expect(screen.getByTestId("mode-modal").textContent).toMatch(/inferred from accepted or refused, not reported by the gateway/);
     expect(screen.queryByTestId("sim-banner")).toBeNull();
   });
 
@@ -175,7 +177,7 @@ describe("Real mode in the app", () => {
     render(<App />);
     await waitFor(() => expect(screen.getByTestId("scenario-picker")).toBeTruthy());
     expect(screen.queryByTestId("real-obo")).toBeNull();
-    expect(screen.getByTestId("mode-modal").getAttribute("data-mode")).toBe("mock");
+    expect((await screen.findByTestId("mode-modal")).getAttribute("data-mode")).toBe("mock");
     expect(screen.getByTestId("mode-modal").textContent).toMatch(/fully simulated/i);
   });
 

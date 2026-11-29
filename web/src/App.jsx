@@ -22,10 +22,10 @@ import PrivilegeCheck from "./privilege-check/PrivilegeCheck.jsx";
 const StoryRoot = lazy(() => import("./StoryRoot.jsx"));
 export const STORY_PREFIX = "pfo";
 
-// The Real-or-mock modal (shared mode-modal) replaces the old simulation banner; it stays off while Story is on.
+// The Real-or-mock modal (shared mode-modal) replaces the long simulation text; it stays off while Story is on.
 const MODE_LINES = {
   mock: "This lab is fully simulated: mock PingFederate, Privilege gateway and MCP backend run in-process, and every token is mock and labelled. Nothing leaves this machine; the configuration, refusals and log lines mirror what we measured on a real PingFederate-to-Privilege setup.",
-  real: "Live calls to your own PingFederate and Privilege gateway, using the settings in this lab's .env. Tokens are shown in full, as decoded claims (it is a demo); passwords and client secrets are never shown.",
+  real: "Live calls to your own PingFederate and Privilege gateway: a real sign-in as the person in this lab's .env, a real token exchange and a real door call (the gateway check uses the agent key from the shared settings file). Tokens are shown in full, as decoded claims (it is a demo); passwords and client secrets are never shown. What Privilege checked is inferred from accepted or refused, not reported by the gateway.",
 };
 
 // If the Story chunk cannot load (the lab was rebuilt, a stale file name, the network) the page must survive: Demo mode is never taken down by Story.
@@ -247,7 +247,7 @@ export default function App() {
       </footer>
 
       <TalkTrackDialog isOpen={talkOpen} onClose={() => setTalkOpen(false)} talk={talkSteps} />
-      <ModeModal mode={source === "real" ? "real" : "mock"} lines={MODE_LINES} suppress={storyOn} storageKey="pfo-mode" />
+      <ModeModal mode={info.data ? (source === "real" ? "real" : "mock") : null} lines={MODE_LINES} suppress={storyOn} storageKey="pfo-mode" />
 
       {storyOn ? (
         <StoryBoundary onExit={leaveStory}>
