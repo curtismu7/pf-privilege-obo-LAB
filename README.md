@@ -177,13 +177,13 @@ server-side guard after repeated network drops). Note the times from
 
 ## Real mode: through the PingOne Privilege gateway
 
-Real mode here is one live call through the PingOne Privilege gateway (the origin in
+The lab's server has one route that makes a live call through the PingOne Privilege gateway (the origin in
 `PFO_GW_URL`) with an agent access key from the shared settings
-file (`~/Development/.env`, or the file `STANDALONE_ENV` names).
+file (`~/Development/.env`, or the file `STANDALONE_ENV` names). The page's Real view runs the live OBO run instead; the gateway-check card is drawn only in Mock, where the netguard refuses the call.
 
 **Privilege objects this lab uses:** the Agentic App `lab-agg-limited` — the gateway's
 MCP aggregate with a tool filter — at client path `/lab-agg-limited/mcp`, called with the
-agent access key `PFO_GW_KEY_LAB_AGENT` (write-only, never shown). **What runs in Real:** the
+agent access key `PFO_GW_KEY_LAB_AGENT` (write-only, never shown). **What the route does:** the
 **Privilege gateway check** (`POST /api/gateway-check`): one live `tools/list` through the
 Agentic App,
 then one `tools/call` probe of a tool no policy grants, so you see the gateway's own refusal
