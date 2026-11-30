@@ -79,6 +79,7 @@ export default function App() {
   const catalog = useApi("/api/catalog");
   const info = useApi("/api/info");
   const [source, setSource] = useState("mock");
+  const [modeKnown, setModeKnown] = useState(false); // true only in the same render as the server's source: the modal never shows the "mock" default
   const [activeScenario, setActiveScenario] = useState(null);
   const [speed, setSpeed] = useState(1);
   const [theme, setTheme] = useState(() => localStorage.getItem("theme") || "auto");
@@ -109,7 +110,7 @@ export default function App() {
   }, [presenter]);
 
   useEffect(() => {
-    if (info.data) setSource(info.data.source);
+    if (info.data) { setSource(info.data.source); setModeKnown(true); }
   }, [info.data]);
 
   // Rule 27: read the record of the run just made after every run, every Mock/Real switch and on demand. The record belongs to the key it was read
@@ -247,7 +248,7 @@ export default function App() {
       </footer>
 
       <TalkTrackDialog isOpen={talkOpen} onClose={() => setTalkOpen(false)} talk={talkSteps} />
-      <ModeModal mode={info.data ? (source === "real" ? "real" : "mock") : null} lines={MODE_LINES} suppress={storyOn} storageKey="pfo-mode" />
+      <ModeModal mode={modeKnown ? (source === "real" ? "real" : "mock") : null} lines={MODE_LINES} suppress={storyOn} storageKey="pfo-mode" />
 
       {storyOn ? (
         <StoryBoundary onExit={leaveStory}>

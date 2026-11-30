@@ -172,6 +172,29 @@ describe("Real mode in the app", () => {
     expect(screen.queryByTestId("sim-banner")).toBeNull();
   });
 
+  it("a Real lab never shows a MOCK modal while /api/info is pending or after it answers", async () => {
+    mockFetch({ source: "real" });
+    const ok = global.fetch;
+    let release;
+    const held = new Promise((r) => { release = r; });
+    global.fetch = (path, opts) => (path === "/api/info" ? held.then(() => ok(path, opts)) : ok(path, opts));
+    const seen = new Set();
+    // Records keep the value an attribute had before a later change, so a MOCK dialog that is committed and flipped to REAL in the same act() is still seen.
+    const watch = new MutationObserver((records) => {
+      for (const r of records) if (r.type === "attributes" && r.attributeName === "data-mode" && r.oldValue) seen.add(r.oldValue);
+      const m = document.querySelector('[data-testid="mode-modal"]');
+      if (m) seen.add(m.getAttribute("data-mode"));
+    });
+    watch.observe(document.body, { childList: true, subtree: true, attributes: true, attributeOldValue: true, attributeFilter: ["data-mode"] });
+    render(<App />);
+    await waitFor(() => expect(screen.getByTestId("scenario-picker")).toBeTruthy());
+    expect(screen.queryByTestId("mode-modal")).toBeNull();
+    release();
+    await waitFor(() => expect(screen.getByTestId("mode-modal").getAttribute("data-mode")).toBe("real"));
+    watch.disconnect();
+    expect([...seen]).toEqual(["real"]);
+  });
+
   it("Mock still shows the scenarios and the MOCK modal", async () => {
     mockFetch({ source: "mock" });
     render(<App />);
