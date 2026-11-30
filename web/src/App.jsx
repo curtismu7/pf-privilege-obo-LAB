@@ -4,7 +4,7 @@ import StoryToggle, { storyKey } from "./story/StoryToggle.jsx";
 import TalkTrackDialog from "./talk-track/TalkTrackDialog.jsx";
 import VerifyMark from "./components/VerifyMark.jsx";
 import "./top-menu/top-menu.css";
-import SimulationBanner, { ModeToggle } from "./Banner.jsx";
+import ModeModal from "./mode-modal/ModeModal.jsx";
 import ThemePicker from "./ThemePicker.jsx";
 import FlowSim from "./FlowSim.jsx";
 import ScenarioPicker from "./ScenarioPicker.jsx";
@@ -21,6 +21,12 @@ import PrivilegeCheck from "./privilege-check/PrivilegeCheck.jsx";
 // Story mode is loaded only when the viewer switches it on, so the page in Demo mode does not pay for it.
 const StoryRoot = lazy(() => import("./StoryRoot.jsx"));
 export const STORY_PREFIX = "pfo";
+
+// The Real-or-mock modal (shared mode-modal) replaces the long simulation text; it stays off while Story is on.
+const MODE_LINES = {
+  mock: "This lab is fully simulated: mock PingFederate, Privilege gateway and MCP backend run in-process, and every token is mock and labelled. Nothing leaves this machine; the configuration, refusals and log lines mirror what we measured on a real PingFederate-to-Privilege setup.",
+  real: "Live calls to your own PingFederate and Privilege gateway: a real sign-in as the person in this lab's .env, a real token exchange and a real door call. Tokens are shown in full (it is a demo); passwords and client secrets are never shown. What Privilege checked is inferred from accepted or refused, not reported by the gateway.",
+};
 
 // If the Story chunk cannot load (the lab was rebuilt, a stale file name, the network) the page must survive: Demo mode is never taken down by Story.
 class StoryBoundary extends React.Component {
@@ -73,6 +79,7 @@ export default function App() {
   const catalog = useApi("/api/catalog");
   const info = useApi("/api/info");
   const [source, setSource] = useState("mock");
+  const [modeKnown, setModeKnown] = useState(false); // true only in the same render as the server's source: the modal never shows the "mock" default
   const [activeScenario, setActiveScenario] = useState(null);
   const [speed, setSpeed] = useState(1);
   const [theme, setTheme] = useState(() => localStorage.getItem("theme") || "auto");
@@ -103,7 +110,7 @@ export default function App() {
   }, [presenter]);
 
   useEffect(() => {
-    if (info.data) setSource(info.data.source);
+    if (info.data) { setSource(info.data.source); setModeKnown(true); }
   }, [info.data]);
 
   // Rule 27: read the record of the run just made after every run, every Mock/Real switch and on demand. The record belongs to the key it was read
@@ -202,7 +209,6 @@ export default function App() {
       <main>
 
         {source !== "real" && <PrivilegeCheck />}
-        <SimulationBanner source={source} />
         {modeError && <p className="run-result refused" role="alert" data-testid="mode-error">{modeError}</p>}
         <OpeningCard opening={data && data.opening} />
         {presenter && (
@@ -242,6 +248,7 @@ export default function App() {
       </footer>
 
       <TalkTrackDialog isOpen={talkOpen} onClose={() => setTalkOpen(false)} talk={talkSteps} />
+      <ModeModal mode={modeKnown ? (source === "real" ? "real" : "mock") : null} lines={MODE_LINES} suppress={storyOn} storageKey="pfo-mode" />
 
       {storyOn ? (
         <StoryBoundary onExit={leaveStory}>

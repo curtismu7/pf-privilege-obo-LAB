@@ -3,7 +3,6 @@ import { render, screen, fireEvent, waitFor, cleanup, within } from "@testing-li
 import React from "react";
 import App from "../web/src/App.jsx";
 import RealObo from "../web/src/RealObo.jsx";
-import SimulationBanner from "../web/src/Banner.jsx";
 import { setJsonView } from "../web/src/components/JsonPane.jsx";
 
 beforeAll(() => {
@@ -163,19 +162,52 @@ describe("Real mode in the app", () => {
     render(<App />);
     await waitFor(() => expect(screen.getByTestId("real-obo")).toBeTruthy());
     expect(screen.queryByTestId("scenario-picker")).toBeNull();
-    expect(screen.getByTestId("sim-banner").textContent).toMatch(/live calls/i);
+    // No modal until /api/info has answered, then REAL (the mode is read from the server).
+    await waitFor(() => expect(screen.getByTestId("mode-modal").getAttribute("data-mode")).toBe("real"));
+    expect(screen.getByTestId("mode-modal").textContent).toMatch(/REAL/);
+    expect(screen.getByTestId("mode-modal").textContent).toMatch(/live calls/i);
+    expect(screen.getByTestId("mode-modal").textContent).toMatch(/secrets are never shown/);
+    expect(screen.getByTestId("mode-modal").textContent).toMatch(/real sign-in as the person in this lab's \.env/);
+    expect(screen.getByTestId("mode-modal").textContent).toMatch(/inferred from accepted or refused, not reported by the gateway/);
+    expect(screen.queryByTestId("sim-banner")).toBeNull();
   });
 
-  it("Mock still shows the scenarios and the simulation banner", async () => {
+  it("a Real lab never shows a MOCK modal while /api/info is pending or after it answers", async () => {
+    mockFetch({ source: "real" });
+    const ok = global.fetch;
+    let release;
+    const held = new Promise((r) => { release = r; });
+    global.fetch = (path, opts) => (path === "/api/info" ? held.then(() => ok(path, opts)) : ok(path, opts));
+    const seen = new Set();
+    // Records keep the value an attribute had before a later change, so a MOCK dialog that is committed and flipped to REAL in the same act() is still seen.
+    const watch = new MutationObserver((records) => {
+      for (const r of records) if (r.type === "attributes" && r.attributeName === "data-mode" && r.oldValue) seen.add(r.oldValue);
+      const m = document.querySelector('[data-testid="mode-modal"]');
+      if (m) seen.add(m.getAttribute("data-mode"));
+    });
+    watch.observe(document.body, { childList: true, subtree: true, attributes: true, attributeOldValue: true, attributeFilter: ["data-mode"] });
+    render(<App />);
+    await waitFor(() => expect(screen.getByTestId("scenario-picker")).toBeTruthy());
+    expect(screen.queryByTestId("mode-modal")).toBeNull();
+    release();
+    await waitFor(() => expect(screen.getByTestId("mode-modal").getAttribute("data-mode")).toBe("real"));
+    watch.disconnect();
+    expect([...seen]).toEqual(["real"]);
+  });
+
+  it("Mock still shows the scenarios and the MOCK modal", async () => {
     mockFetch({ source: "mock" });
     render(<App />);
     await waitFor(() => expect(screen.getByTestId("scenario-picker")).toBeTruthy());
     expect(screen.queryByTestId("real-obo")).toBeNull();
-    expect(screen.getByTestId("sim-banner").textContent).toMatch(/fully simulated/i);
+    expect((await screen.findByTestId("mode-modal")).getAttribute("data-mode")).toBe("mock");
+    expect(screen.getByTestId("mode-modal").textContent).toMatch(/fully simulated/i);
   });
 
-  it("the banner for Real never claims the run is simulated", () => {
-    render(<SimulationBanner source="real" />);
-    expect(screen.getByTestId("sim-banner").textContent).not.toMatch(/fully simulated/i);
+  it("the REAL line never claims the run is simulated", async () => {
+    mockFetch({ source: "real" });
+    render(<App />);
+    await waitFor(() => expect(screen.getByTestId("mode-modal").getAttribute("data-mode")).toBe("real"));
+    expect(screen.getByTestId("mode-modal").textContent).not.toMatch(/fully simulated/i);
   });
 });
