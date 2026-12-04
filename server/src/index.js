@@ -13,6 +13,7 @@ import { createRunLog, observeMockRun, observeRealRun, buildRunRecord } from "./
 import { RunObsError } from "./runObservability.js";
 import { readersFromEnv } from "./runObservabilityReaders.js";
 import { storyResponse } from "./storyRoute.js";
+import { mountShelfRoute } from "./shelfLink.js";
 
 // Real mode = the shared gateway hop: an agent key from the shared settings file calling a live Privilege door.
 const PFO_REFUSAL = "Real is not configured: set PFO_GW_URL, PFO_GW_APPS and at least one PFO_GW_KEY_<NAME> in the shared settings file (~/Development/.env, or STANDALONE_ENV). Mock keeps working.";
@@ -61,7 +62,8 @@ function tokenSummary(token) {
 
 // runLog / runLogWrite: the run's decision log and where its one-line-per-decision output goes (stdout by default). runObsReaders: the log
 // readers for a Real record (readersFromEnv() by default: Elasticsearch with a read-only key, nothing else unless opted in).
-export function buildServer({ netguard, runLog: injectedRunLog, runLogWrite, runObsReaders, recordTtlMs = 10_000, now = () => Date.now() } = {}) {
+// env: the settings the Shelf route reads (process.env by default; tests pass their own so a developer's ~/Development/.env is not picked up).
+export function buildServer({ netguard, runLog: injectedRunLog, runLogWrite, runObsReaders, recordTtlMs = 10_000, now = () => Date.now(), env = process.env } = {}) {
   // Rule 1: zero real outbound by default. The mock issuer/gateway/backend are
   // in-process, so nothing here has a reason to leave the machine.
   installNetguard();
@@ -122,6 +124,11 @@ export function buildServer({ netguard, runLog: injectedRunLog, runLogWrite, run
   app.get("/api/health", (req, res) => {
     res.json({ ok: true, contract: "demo-health/1", app: "pf-privilege-obo-LAB", source: state.source });
   });
+
+  // GET /api/shelf: the Demo Shelf URL for the header's Shelf link (shared/shelf-link-server; SHELF_URL, null when unset).
+  const shelf = express.Router();
+  mountShelfRoute(shelf, { env });
+  app.use("/api", shelf);
 
   app.get("/api/info", (req, res) => {
     res.json({ source: state.source, realAvailable: Boolean(realDoorFrom()) || oboConfigNow().ok, realReason: NOT_CONFIGURED });

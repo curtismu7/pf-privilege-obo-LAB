@@ -1,5 +1,6 @@
 import React, { lazy, Suspense, useEffect, useRef, useState } from "react";
 import TopMenu from "./top-menu/TopMenu.jsx";
+import ShelfLink from "./components/ShelfLink.jsx";
 import StoryToggle, { storyKey } from "./story/StoryToggle.jsx";
 import TalkTrackDialog from "./talk-track/TalkTrackDialog.jsx";
 import VerifyMark from "./components/VerifyMark.jsx";
@@ -201,6 +202,7 @@ export default function App() {
               </select>
             </label><StoryToggle key={toggleKey} prefix={STORY_PREFIX} onChange={onView} /></>}
           >
+            <ShelfLink />
             <VerifyMark id="pf-privilege-obo-lab" />
           </TopMenu>
         </div>
