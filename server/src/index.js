@@ -132,7 +132,7 @@ export function buildServer({ netguard, runLog: injectedRunLog, runLogWrite, run
   app.use("/api", shelf);
 
   app.get("/api/info", (req, res) => {
-    res.json({ source: state.source, realAvailable: Boolean(realDoorFrom()) || oboConfigNow().ok, realReason: NOT_CONFIGURED });
+    res.json({ source: state.source, realAvailable: Boolean(realDoorFrom()) || oboConfigNow().ok, gatewayCheckAvailable: Boolean(realDoorFrom()), realReason: NOT_CONFIGURED });
   });
 
   // Story mode wording (shared/story/README.md): the page's live Story and the recorded video both read this one copy of captions.md.

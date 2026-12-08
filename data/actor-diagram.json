@@ -43,10 +43,16 @@
    "y": 120
   }
  ],
+ "mobile": {
+  "agent": { "x": 0, "y": 0 },
+  "issuer": { "x": 0, "y": 285 },
+  "gateway": { "x": 0, "y": 570 },
+  "backend": { "x": 0, "y": 855 }
+ },
  "edges": [
-  { "source": "agent", "target": "issuer", "label": "Issue explicit actor token only when the selected outcome has two tokens" },
-  { "source": "issuer", "target": "gateway", "label": "tools/list: subject in Authorization; actor in X-Actor-Token when sent" },
-  { "source": "gateway", "target": "backend", "label": "After PingFederate's exchange, whoami if tools/list was accepted; refusal stops here" }
+  { "source": "agent", "target": "issuer", "label": "Issue explicit actor token only when the selected outcome has two tokens", "shortLabel": "Two tokens only:\nissue actor token" },
+  { "source": "issuer", "target": "gateway", "label": "tools/list: subject in Authorization; actor in X-Actor-Token when sent", "shortLabel": "tools/list:\nsubject + optional\nactor token" },
+  { "source": "gateway", "target": "backend", "label": "After PingFederate's exchange, whoami if tools/list was accepted; refusal stops here", "shortLabel": "If accepted: whoami;\nrefusal stops here" }
  ],
  "steps": []
 }

@@ -495,14 +495,34 @@ test("API: Real is refused 409 until configured; info says why", async () => {
     assert.equal((await j("/api/mode", { source: "real" })).status, 409);
     const info = await j("/api/info", null, "GET");
     assert.equal(info.body.realAvailable, false);
+    assert.equal(info.body.gatewayCheckAvailable, false);
     assert.match(info.body.realReason, /PFO_OBO_ISSUER/);
     assert.equal((await j("/api/real/obo/run", { shape: "agent" })).status, 409);
   });
 });
 
+test("API: older gateway-check settings remain independently available without live OBO", async () => {
+  await withApi("", async (j) => {
+    const previous = Object.fromEntries(["PFO_GW_URL", "PFO_GW_APPS", "PFO_GW_KEY_LAB"].map((key) => [key, process.env[key]]));
+    Object.assign(process.env, { PFO_GW_URL: "https://gateway.example", PFO_GW_APPS: "lab-banking-full", PFO_GW_KEY_LAB: "stub-key-not-called" });
+    try {
+      const info = await j("/api/info", null, "GET");
+      assert.equal(info.body.realAvailable, true);
+      assert.equal(info.body.gatewayCheckAvailable, true);
+    } finally {
+      for (const [key, value] of Object.entries(previous)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+  });
+});
+
 test("API: configured Real switches, runs both shapes, lists the runs and Reset clears them", async () => {
   await withApi(settings(), async (j) => {
-    assert.equal((await j("/api/info", null, "GET")).body.realAvailable, true);
+    const info = await j("/api/info", null, "GET");
+    assert.equal(info.body.realAvailable, true);
+    assert.equal(info.body.gatewayCheckAvailable, false, "OBO settings are not the older PFO_GW_* check settings");
     assert.equal((await j("/api/real/obo/run", { shape: "agent" })).status, 409, "mock mode: run refused");
     const sw = await j("/api/mode", { source: "real" });
     assert.equal(sw.status, 200);

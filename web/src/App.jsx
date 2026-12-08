@@ -216,7 +216,9 @@ export default function App() {
       <div className="accent-rule" aria-hidden="true" />
       <main>
 
-        {source !== "real" && <PrivilegeCheck />}
+        {source !== "real" && info.data && (info.data.gatewayCheckAvailable === false
+          ? <section className="pcard" data-testid="privilege-check" aria-label="Privilege gateway"><h3>Privilege gateway</h3><p className="hint">This gateway check is Real-only and is not configured. Mock keeps working without it.</p></section>
+          : <PrivilegeCheck />)}
         {modeError && <p className="run-result refused" role="alert" data-testid="mode-error">{modeError}</p>}
         <OpeningCard opening={data && data.opening} />
         {presenter && (

@@ -142,9 +142,9 @@ export const ISSUES = [
   {
     id: "obo-staging",
     severity: "honesty",
-    title: "The OBO claim shape itself is not yet proven end to end",
-    what: "The autonomous-agent shape (PF client-credentials token) is fully verified. The OBO shape (sub = user, act.sub = agent) fits the same NHI settings per Ping, but Privilege's OBO support was in staging as of 2026-10-23. Run one exchange with a real subject token and read the claims before a customer demo.",
-    fix: "Verify by content: decode the token, check iss/sub/aud/act.sub/scope against the NHI, then one tools/list."
+    title: "The OBO claim shape is verified end to end",
+    what: "The delegated shape (sub = user, act.sub = agent) was verified on 2026-11-13: a real subject-token exchange produced the expected claims, tools/list succeeded, and the backend whoami reported every claim. It was verified again live on 2026-12-08. The autonomous-agent shape (PF client-credentials token) is verified separately.",
+    fix: "For your own tenant, verify by content: decode the token, check iss/sub/aud/act.sub/scope against the NHI, then one tools/list."
   },
   {
     id: "empty-200",
