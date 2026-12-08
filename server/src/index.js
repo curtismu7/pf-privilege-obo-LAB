@@ -9,6 +9,7 @@ import * as privilege from "./privilege.js";
 import { installNetguard, netguardSelfTest, setAllowedOrigins } from "./netguard.js";
 import { readFileSettings, doorConfig, createRealDoor } from "./gatewayReal.js";
 import { oboConfig, publicView, runReal, NOT_CONFIGURED } from "./oboReal.js";
+import { runActorMock } from "./actorMock.js";
 import { createRunLog, observeMockRun, observeRealRun, buildRunRecord } from "./runLog.js";
 import { RunObsError } from "./runObservability.js";
 import { readersFromEnv } from "./runObservabilityReaders.js";
@@ -259,6 +260,14 @@ export function buildServer({ netguard, runLog: injectedRunLog, runLogWrite, run
   app.post("/api/run", (req, res) => {
     const { scenario, token, tool, scope, audience, actIsText } = req.body || {};
     const cfg = { ...privilege.DEFAULT_CONFIG };
+    if (SCENARIOS.some((s) => s.id === scenario && s.group === "Two tokens (actor)")) {
+      const actorRun = runActorMock({ scenario, config: cfg, summarizeToken: tokenSummary });
+      const run = { id: nextRunId(), at: new Date().toISOString(), ...actorRun };
+      state.runs.push(run);
+      if (state.runs.length > 200) state.runs.shift();
+      runLog.recordRun({ source: "mock", runId: run.id, startedAt: run.at, events: observeMockRun({ run, who: { sub: "priya.nair", actor: cfg.agentClientId, actState: "object" }, minted: true }) });
+      return res.json(run);
+    }
     let subjectToken = req.body && req.body.subjectToken;
     const shape = scenario === "autonomous" ? "autonomous" : "obo";
     let effToken = token;

@@ -21,8 +21,16 @@ const basicOf = (id, s) => `Basic ${Buffer.from(`${id}:${s}`).toString("base64")
 
 let stub; let base; const minted = new Set(); let lastExchange = null; let challenge = null;
 const hits = {}; let lastSignInAuth = null;
-const knob = { flowDelayMs: 0, exchangeEcho: false, exchangeFail: false, exchangeCode: null, exchangeStatus: 400, doorMode: "ok", delayMs: 0, refusalEcho: false };
-const resetKnobs = () => { Object.assign(knob, { flowDelayMs: 0, exchangeEcho: false, exchangeFail: false, exchangeCode: null, exchangeStatus: 400, doorMode: "ok", delayMs: 0, refusalEcho: false }); };
+let actorGrantPosts = [];
+let actorToolsPosts = [];
+let actorWhoamiPosts = [];
+const knob = { flowDelayMs: 0, exchangeEcho: false, exchangeFail: false, exchangeCode: null, exchangeStatus: 400, doorMode: "ok", delayMs: 0, refusalEcho: false, actorControlStatus: 0, actorGrantFail: false, actorGrantEmpty: false };
+const resetKnobs = () => {
+  Object.assign(knob, { flowDelayMs: 0, exchangeEcho: false, exchangeFail: false, exchangeCode: null, exchangeStatus: 400, doorMode: "ok", delayMs: 0, refusalEcho: false, actorControlStatus: 0, actorGrantFail: false, actorGrantEmpty: false });
+  actorGrantPosts = [];
+  actorToolsPosts = [];
+  actorWhoamiPosts = [];
+};
 
 function reply(res, status, body, headers = {}) {
   res.writeHead(status, { "content-type": "application/json", ...headers });
@@ -55,6 +63,15 @@ before(async () => {
         return reply(res, 200, { id_token: jwt({ iss: base, sub: "stub-user", aud: "signin-client", iat: now, exp: now + 300 }) });
       }
       if (req.headers.authorization !== basicOf("agent-client", AGENT_SECRET)) return reply(res, 401, { error: "invalid_client" });
+      if (p.get("grant_type") === "client_credentials") {
+        actorGrantPosts.push(Object.fromEntries(p));
+        if (knob.actorGrantFail) return reply(res, 400, { error: "invalid_client" });
+        if (knob.actorGrantEmpty) return reply(res, 200, { token_type: "Bearer" });
+        const now = Math.floor(Date.now() / 1000);
+        const actor = jwt({ iss: base, sub: "agent-client", aud: `${base}/gw/mcp`, scope: p.get("scope"), iat: now, exp: now + 300 });
+        minted.add(actor);
+        return reply(res, 200, { access_token: actor, token_type: "Bearer" });
+      }
       if (knob.exchangeCode) return reply(res, knob.exchangeStatus, { error: knob.exchangeCode });
       if (knob.exchangeEcho) return reply(res, 400, { error: "invalid_request", error_description: `the secret was ${AGENT_SECRET} and the password ${PASSWORD}` });
       if (knob.exchangeFail) return reply(res, 400, { error: "invalid_target", error_description: "audience value is invalid" });
@@ -68,12 +85,18 @@ before(async () => {
     if (url.pathname === "/redirect/mcp") return reply(res, 302, "", { location: `${base}/agent/mcp` });
     if (url.pathname === "/agent/mcp" || url.pathname === "/gw/mcp") {
       const bearer = String(req.headers.authorization || "").replace(/^Bearer /, "");
+      const rpc = JSON.parse(body);
+      if (url.pathname === "/gw/mcp" && (req.headers["x-actor-token"] || "").startsWith("Bearer ")) {
+        const record = { authorization: req.headers.authorization, actor: req.headers["x-actor-token"], actorType: req.headers["x-actor-token-type"], body };
+        if (req.headers["x-actor-token"] === `Bearer ${MADE_UP_TOKEN}` && minted.has(bearer)) return knob.actorControlStatus ? reply(res, knob.actorControlStatus, { error: "forbidden" }, { "www-authenticate": 'Bearer realm="stub"' }) : reply(res, 502, { error: "upstream_error", error_description: "PFO-10012: Failed to exchange delegation token. Please check logs." });
+        if (rpc.method === "tools/list") actorToolsPosts.push(record);
+        if (rpc.method === "tools/call") actorWhoamiPosts.push(record);
+      }
       if (knob.doorMode === "refuse-real" && minted.has(bearer)) return reply(res, 403, { error: "forbidden" }, { "www-authenticate": 'Bearer realm="stub"' });
       if (knob.doorMode === "500" && minted.has(bearer)) return reply(res, 500, { error: "boom" });
       if (knob.doorMode === "rpc-error" && minted.has(bearer)) return reply(res, 200, { jsonrpc: "2.0", id: 1, error: { code: -32000, message: "tool listing failed" } });
       if (knob.doorMode === "html" && minted.has(bearer)) return reply(res, 200, "<html>login</html>", { "content-type": "text/html" });
       if (!minted.has(bearer)) return reply(res, 401, { error: "unauthorized", error_description: knob.refusalEcho ? `Bearer token required (saw ${PASSWORD})` : "Bearer token required" }, { "www-authenticate": `Bearer realm="stub", resource_metadata="${base}/.well-known/oauth-protected-resource${url.pathname}"` });
-      const rpc = JSON.parse(body);
       if (knob.doorMode === "sse") {
         const msg = rpc.method === "tools/list" ? { jsonrpc: "2.0", id: rpc.id, result: { tools: [{ name: "OnlyTool" }] } } : { jsonrpc: "2.0", id: rpc.id, result: { content: [{ type: "text", text: JSON.stringify({ verifiedBy: "stub-backend", subject: "stub-user", audience: "backend-aud", actor: { sub: "gateway-client" } }) }] } };
         res.writeHead(200, { "content-type": "text/event-stream" });
@@ -84,7 +107,8 @@ before(async () => {
       if (knob.doorMode === "whoami-true" && rpc.method === "tools/call") return reply(res, 200, { jsonrpc: "2.0", id: rpc.id, result: { content: [{ type: "text", text: "true" }] } });
       if (rpc.method === "tools/list") return reply(res, 200, { jsonrpc: "2.0", id: rpc.id, result: { tools: url.pathname === "/agent/mcp" ? [{ name: "ListTool" }, { name: "SearchTool" }, { name: "CountTool" }] : [{ name: "whoami" }] } });
       if (rpc.method === "tools/call") {
-        const seen = { verifiedBy: "stub-backend", issuer: base, subject: "stub-user", audience: "backend-aud", clientId: "agent-client", scope: "mcp whoami:read", actor: { sub: "gateway-client", act: { sub: "agent-client" } }, claims: { secret_looking: "must-not-be-copied" } };
+        const explicitActor = String(req.headers["x-actor-token"] || "").startsWith("Bearer ");
+        const seen = { verifiedBy: "stub-backend", issuer: base, subject: "stub-user", audience: "backend-aud", clientId: "agent-client", scope: "mcp whoami:read", actor: { sub: explicitActor ? "agent-client" : "privilege-gw-obo", act: { sub: "agent-client" } }, claims: { secret_looking: "must-not-be-copied" } };
         return reply(res, 200, { jsonrpc: "2.0", id: rpc.id, result: { content: [{ type: "text", text: JSON.stringify(seen) }] } });
       }
     }
@@ -119,7 +143,9 @@ test("settings: not configured says what to set; a complete file is ok", () => {
   assert.equal(empty.ok, false);
   assert.match(empty.problem, /PFO_OBO_ISSUER/);
   assert.equal(cfg().ok, true);
-  assert.deepEqual(publicView(cfg()).shapes, { agent: true, gateway: true });
+  assert.deepEqual(publicView(cfg()).shapes, { agent: true, gateway: true, actor: true });
+  const onlyAgent = publicView(oboConfig(settings().replace(/PFO_OBO_GATEWAY_DOOR=.*\n/, "")));
+  assert.deepEqual(onlyAgent.shapes, { agent: true, gateway: false, actor: false });
 });
 
 test("settings: refuses a non-loopback http issuer, a door that does not end in /mcp, and a bad target", () => {
@@ -175,10 +201,131 @@ test("gateway run: exchange with resource, door, whoami shows the backend's acto
   assert.ok(lastExchange.resource && !lastExchange.audience, "the gateway door is asked with resource");
   const w = run.frames[3];
   assert.equal(w.state, "ok");
-  assert.deepEqual(w.backend.actor, { sub: "gateway-client", act: { sub: "agent-client" } });
+  assert.deepEqual(w.backend.actor, { sub: "privilege-gw-obo", act: { sub: "agent-client" } });
+  assert.ok(!(w.spec || []).some((s) => /X-Actor-Token/.test(s.note)), "the existing gateway-only run sent no actor header");
+  assert.equal(run.frames[2].request.params.length, 2);
   assert.equal(w.backend.subject, "stub-user");
   assert.equal(w.backend.claims, undefined, "only the named fields are copied");
   noSecrets(run);
+});
+
+test("two-token actor run: one exchange without an actor, a client-credentials actor grant, then both headers on tools/list and whoami", async () => {
+  const run = await runReal(cfg(), { shape: "actor" });
+  assert.equal(run.ok, true);
+  assert.deepEqual(run.frames.map((f) => f.id), ["signin", "exchange", "actor-grant", "door", "whoami"]);
+  assert.deepEqual(run.frames.map((f) => f.state), ["ok", "ok", "ok", "ok", "ok"]);
+  assert.equal(lastExchange.actor_token, undefined);
+  assert.equal(actorGrantPosts.length, 1);
+  assert.deepEqual(actorGrantPosts[0], { grant_type: "client_credentials", resource: `${base}/gw/mcp`, scope: "mcp" });
+  assert.equal(actorToolsPosts.length, 1);
+  assert.equal(actorWhoamiPosts.length, 1);
+  const subject = run.frames[1].token.raw;
+  const actor = run.frames[2].token.raw;
+  assert.notEqual(actor, subject);
+  assert.equal(actorGrantPosts[0].resource, `${base}/gw/mcp`);
+  for (const posted of [actorToolsPosts[0], actorWhoamiPosts[0]]) {
+    assert.equal(posted.authorization, `Bearer ${subject}`);
+    assert.equal(posted.actor, `Bearer ${actor}`);
+    assert.equal(posted.actorType, "urn:ietf:params:oauth:token-type:access_token");
+  }
+  const grant = run.frames[2];
+  assert.equal(grant.isActor, true);
+  assert.equal(grant.request.method, "POST");
+  assert.equal(grant.request.url, `${base}/as/token.oauth2`);
+  assert.deepEqual(Object.fromEntries(grant.request.params.map((p) => [p.name, p.value])), {
+    grant_type: "client_credentials",
+    resource: `${base}/gw/mcp`,
+    scope: "mcp",
+    "client authentication": "client_secret_basic as agent-client"
+  });
+  assert.deepEqual(grant.token.claims.sub, "agent-client");
+  assert.equal(grant.token.claims.act, undefined);
+  assert.equal(grant.note, "The actor is the agent's own client-credentials token; PingFederate validates it during the gateway's exchange, not the gateway. This is not a SPIRE workload identity.");
+  assert.equal(run.frames[3].request.params.find((p) => p.name === "Authorization").value, `Bearer ${subject}`);
+  assert.equal(run.frames[3].request.params.find((p) => p.name === "X-Actor-Token").value, `Bearer ${actor}`);
+  assert.equal(run.frames[3].request.params.find((p) => p.name === "X-Actor-Token-Type").value, "urn:ietf:params:oauth:token-type:access_token");
+  assert.equal(run.frames[3].request.params.find((p) => p.name === "body").value, '{"jsonrpc":"2.0","id":1,"method":"tools/list"}');
+  assert.equal(run.frames[4].request.params.find((p) => p.name === "body").value, '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"whoami","arguments":{}}}');
+  assert.deepEqual(run.frames[4].backend.actor, { sub: "agent-client", act: { sub: "agent-client" } });
+  assert.equal(run.frames[1].note.includes("without an actor_token"), true);
+  const events = observeRealRun({ run });
+  assert.deepEqual(events.map((event) => [event.layer, event.check, event.outcome]), [
+    ["person", "sign-in", "info"],
+    ["agent", "exchange", "allowed"],
+    ["agent", "actor-grant", "info"],
+    ["gateway", "door", "allowed"],
+    ["resource", "backend-report", "allowed"]
+  ]);
+  noSecrets(run);
+});
+
+test("two-token actor run with the garbage control: gateway 502 is the refusal, the backend is not called for that control", async () => {
+  const run = await runReal(cfg(), { shape: "actor", refusal: true });
+  assert.equal(run.ok, true);
+  assert.deepEqual(run.frames.map((f) => f.id), ["signin", "exchange", "actor-grant", "door", "whoami", "refused"]);
+  assert.deepEqual(run.frames.map((f) => f.state), ["ok", "ok", "ok", "ok", "ok", "refused"]);
+  const refusalFrame = run.frames.at(-1);
+  assert.equal(refusalFrame.response.status, 502);
+  assert.match(refusalFrame.response.error.error_description, /PFO-10012/);
+  assert.equal(refusalFrame.request.params.find((p) => p.name === "Authorization").value, `Bearer ${run.frames[1].token.raw}`);
+  assert.equal(refusalFrame.request.params.find((p) => p.name === "X-Actor-Token").value, `Bearer ${MADE_UP_TOKEN}`);
+  assert.equal(refusalFrame.request.params.find((p) => p.name === "X-Actor-Token-Type").value, "urn:ietf:params:oauth:token-type:access_token");
+  assert.equal(actorWhoamiPosts.length, 1, "only the valid actor call reaches whoami");
+  assert.equal(actorGrantPosts[0].resource, `${base}/gw/mcp`);
+  noSecrets(run);
+});
+
+test("a 401 or 403 during the actor control reports its actual refusal, not a PingFederate actor-exchange 502", async () => {
+  for (const status of [401, 403]) {
+    resetKnobs();
+    knob.actorControlStatus = status;
+    const run = await runReal(cfg(), { shape: "actor", refusal: true });
+    assert.deepEqual(run.frames.map((f) => f.state), ["ok", "ok", "ok", "ok", "ok", "refused"]);
+    const control = run.frames.at(-1);
+    assert.equal(control.response.status, status);
+    assert.equal(control.state, "refused");
+    assert.equal(control.summary, `Refused: HTTP ${status}. This direct gateway refusal is not the expected PingFederate actor-exchange HTTP 502.`);
+    assert.equal(actorWhoamiPosts.length, 1);
+  }
+});
+
+test("a failed actor grant stops the run and never sends either actor header", async () => {
+  knob.actorGrantFail = true;
+  const beforeDoor = hits["/gw/mcp"];
+  const run = await runReal(cfg(), { shape: "actor", refusal: true });
+  assert.equal(run.ok, false);
+  assert.deepEqual(run.frames.map((f) => f.id), ["signin", "exchange", "actor-grant", "door", "whoami", "refused"]);
+  assert.deepEqual(run.frames.map((f) => f.state), ["ok", "ok", "error", "skipped", "skipped", "skipped"]);
+  assert.equal(run.frames[2].response.error, "invalid_client");
+  assert.equal(hits["/gw/mcp"], beforeDoor);
+  assert.equal(actorToolsPosts.length, 0);
+  assert.equal(actorWhoamiPosts.length, 0);
+});
+
+test("an empty actor issuance response is a checked error, not a Bearer undefined gateway call", async () => {
+  knob.actorGrantEmpty = true;
+  const beforeDoor = hits["/gw/mcp"];
+  const run = await runReal(cfg(), { shape: "actor" });
+  assert.equal(run.ok, false);
+  assert.equal(run.frames[2].state, "error");
+  assert.match(run.frames[2].summary, /access_token/);
+  assert.equal(hits["/gw/mcp"], beforeDoor);
+});
+
+test("the Real API accepts the actor shape and returns the complete stubbed two-token run", async () => {
+  await withApi(settings(), async (j) => {
+    assert.equal((await j("/api/mode", { source: "real" })).status, 200);
+    const res = await j("/api/real/obo/run", { shape: "actor" });
+    assert.equal(res.status, 200);
+    const body = res.body;
+    assert.equal(body.ok, true);
+    assert.equal(body.frames[2].id, "actor-grant");
+    assert.equal(body.frames[4].id, "whoami");
+    assert.equal(actorGrantPosts[0].resource, `${base}/gw/mcp`);
+    assert.equal(actorToolsPosts[0].actor, `Bearer ${body.frames[2].token.raw}`);
+    assert.equal(actorWhoamiPosts.length, 1);
+    assert.equal((await j("/api/mode", { source: "mock" })).status, 200);
+  });
 });
 
 test("a wrong password stops the run, skips the rest and never echoes the password", async () => {
@@ -193,6 +340,7 @@ test("a wrong password stops the run, skips the rest and never echoes the passwo
 test("a shape whose door is not configured is refused 409; an unknown shape 400", async () => {
   const onlyAgent = oboConfig(settings().replace(/PFO_OBO_GATEWAY_DOOR=.*\n/, ""));
   await assert.rejects(runReal(onlyAgent, { shape: "gateway" }), (e) => e.status === 409);
+  await assert.rejects(runReal(onlyAgent, { shape: "actor" }), (e) => e.status === 409 && /PFO_OBO_GATEWAY_DOOR/.test(e.message));
   await assert.rejects(runReal(cfg(), { shape: "other" }), (e) => e.status === 400);
   await assert.rejects(runReal(oboConfig(""), { shape: "agent" }), (e) => e.status === 409);
 });
@@ -320,7 +468,16 @@ async function withApi(envText, fn, opts = {}) {
     const res = await fetch(api + p, { method, headers: { "content-type": "application/json", ...(method !== "GET" ? { origin: api } : {}) }, body: method === "GET" ? undefined : JSON.stringify(b || {}) });
     return { status: res.status, note: res.headers.get("x-run-observability-note"), body: res.status === 204 ? null : await res.json() };
   };
-  try { await fn(j, app); } finally { await stop(srv); delete process.env.PFO_ENV_FILE; delete process.env.STANDALONE_ENV; }
+  try {
+    await j("/api/reset", {});
+    await fn(j, app);
+  } finally {
+    await j("/api/mode", { source: "mock" });
+    await j("/api/reset", {});
+    await stop(srv);
+    delete process.env.PFO_ENV_FILE;
+    delete process.env.STANDALONE_ENV;
+  }
 }
 
 test("API: Real is refused 409 until configured; info says why", async () => {
@@ -341,7 +498,7 @@ test("API: configured Real switches, runs both shapes, lists the runs and Reset 
     assert.equal(sw.status, 200);
     assert.equal(sw.body.source, "real");
     const view = await j("/api/real/obo", null, "GET");
-    assert.deepEqual(view.body.shapes, { agent: true, gateway: true });
+    assert.deepEqual(view.body.shapes, { agent: true, gateway: true, actor: true });
     assert.ok(!JSON.stringify(view.body).includes(PASSWORD));
     assert.equal((await j("/api/real/obo/run", { shape: "agent", extra: 1 })).status, 400);
     const a = await j("/api/real/obo/run", { shape: "agent", refusal: true });

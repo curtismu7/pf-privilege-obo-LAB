@@ -11,7 +11,7 @@ export default function ScenarioPicker({ scenarios, active, onSelect }) {
             type="button"
             className={active && active.id === s.id ? "scenario-btn pressed" : "scenario-btn"}
             aria-pressed={active && active.id === s.id}
-            onClick={() => onSelect(s)}
+            onClick={() => onSelect(s, s.id === "actor-group" ? "actor-two-tokens" : null)}
           >
             {s.label}
           </button>

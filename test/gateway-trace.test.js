@@ -52,9 +52,9 @@ test("every scenario's run carries a mock trace that passes assertTrace, all dec
       assert.deepEqual(assertTrace(t), [], s.id);
       assert.equal(t.source, "mock", s.id);
       assert.equal(t.response.status, r.body.http, s.id);
-      assert.deepEqual(t.decisions.map((d) => d.id), ["nhi", "grant", "cedar", "backend"], s.id);
+      assert.deepEqual(t.decisions.map((d) => d.id), s.group === "Two tokens (actor)" ? [...(s.id === "actor-two-tokens" ? ["actor-grant"] : []), "actor-exchange", ...(s.id === "actor-garbage-actor" ? [] : ["backend"])] : ["nhi", "grant", "cedar", "backend"], s.id);
       for (const d of t.decisions) assert.equal(d.basis, "checked", `${s.id}/${d.id}`);
-      assert.deepEqual(t.request.body, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: r.body.tool } }, s.id);
+      assert.deepEqual(t.request.body, s.group === "Two tokens (actor)" ? { jsonrpc: "2.0", id: 1, method: "tools/list" } : { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: r.body.tool } }, s.id);
     }
   });
 });

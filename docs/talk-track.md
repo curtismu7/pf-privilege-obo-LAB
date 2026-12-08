@@ -25,10 +25,11 @@ the agent may do — and every refusal you'll see here is one we actually hit."
    of an object. Refused. Fix the mapping expression, not the identity.
 6. **Pick "Autonomous shape".** sub = agent, no act. Refused by the required claim. The point:
    the OBO shape is what keeps the person in the loop — an agent can't quietly drop them.
-7. **Scroll to "Issues we hit".** Don't read all twelve. Say: "every card here cost us real
+7. **Optional: pick "Two tokens (actor)".** This is a separate gateway-OBO simulation, not the Pass Agent Token chain. Run **One token**: the gateway is the outer actor and the agent is nested. Run **Two tokens**: the same PingFederate client separately issues a client-credentials token for the actor, and the agent is now the outer actor with itself nested. The person stays in `sub`; the first agent exchange has no `actor_token`. `Authorization` carries the subject; `X-Actor-Token` and its access-token type header carry the actor only to the gateway. PingFederate validates the actor in the gateway's exchange, not the gateway, and this demo has no may-act rule. Finally run **Garbage actor**: the gateway returns the expected HTTP 502 after PingFederate refuses the exchange, and there is no backend result. Every value and trace here is simulated; no live result is claimed. SPIRE actors and using a raw user token as subject are outside the demo.
+8. **Scroll to "Issues we hit".** Don't read all twelve. Say: "every card here cost us real
    time on a real tenant; the fix is on the card." Call out one blocker (POSTed grants deleted
    in seconds) and the Honesty card (what's verified vs staging).
-8. **Close on the customer story:** agents keep their identity in the customer's own
+9. **Close on the customer story:** agents keep their identity in the customer's own
    PingFederate; Privilege governs which MCP tools they reach with no Privilege-issued secret;
    disabling the identity or revoking the key switches the agent off without touching the user.
 
@@ -42,5 +43,4 @@ the agent may do — and every refusal you'll see here is one we actually hit."
   front of the gateway.
 - **"What about the audience?"** — No wildcards. We use the exact agent-app URL end to end;
   Ping's guidance is the gateway audience, per-MCP is open. It's an Open decision card.
-- **"Mock or real?"** — Mock-only here by design: it runs anywhere with zero credentials, and
-  nothing it shows is invented — the refusals mirror measured log lines.
+- **"Mock or real?"** — Both. Mock runs fully offline with labelled placeholder headers, claims summaries, computed traces and simulated observability; raw Mock tokens never enter run records. Real offers all three shapes: the existing Agent-side and Gateway OBO runs, plus Two tokens (actor), which reuses `lab-obo-pf`, requests the actor by client credentials and calls `tools/list` then `whoami`. The attached implementation is stub-tested only: do not call a tenant during a demo rehearsal. For the owner-run actor check, use `lab-obo-pf` and `lab-obo-pf-key`, confirm the door policy first, and expect HTTP 502 only from the deliberate garbage-actor control. Never infer a successful `whoami` after that refusal. Real frames and `response` observability rows come from received replies, not claimed product logs.

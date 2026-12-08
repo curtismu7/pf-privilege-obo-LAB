@@ -10,7 +10,7 @@ const flowSrc = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..",
 describe("FlowSim reset semantics", () => {
   it("reset() restores positions from the studio diagram, not the live state", () => {
     // The reset function must rebuild from studioNodes() with fresh positions.
-    expect(flowSrc).toMatch(/const reset = \(\) => \{[\s\S]*?studioNodes\(\)\.map\(\(n\) => \(\{ \.\.\.n, position: \{ \.\.\.n\.position \} \}\)\)/);
+    expect(flowSrc).toMatch(/const reset = \(\) => \{[\s\S]*?studioNodes\(diagram\)\.map\(\(n\) => \(\{ \.\.\.n, position: \{ \.\.\.n\.position \} \}\)\)/);
   });
 
   it("nodes and edges come from the studio diagram data (rule 17)", () => {

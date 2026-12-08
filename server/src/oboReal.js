@@ -4,6 +4,8 @@
 //   shape "agent":   the agent's token goes to a Pass Agent Token door; Privilege checks it and lists tools.
 //   shape "gateway": the agent's token goes to an Auth Mode OBO door; the gateway makes its own exchange and the
 //                    backend's whoami reports what it received.
+//   shape "actor":   the same gateway door receives the subject in Authorization and an explicit client-credentials
+//                    actor in X-Actor-Token. PingFederate validates the actor in the gateway's exchange.
 //
 // Rules this file keeps (rule 19, and the lab's honesty rule):
 // - Settings come from this lab's own .env (or the environment). Nothing about a tenant is in the repo.
@@ -95,10 +97,10 @@ export function oboConfig(text, env = {}) {
 
 // What the page may know: never a secret, never the password.
 export function publicView(cfg) {
-  if (!cfg?.ok) return { configured: false, reason: cfg?.problem || NOT_CONFIGURED, shapes: { agent: false, gateway: false } };
+  if (!cfg?.ok) return { configured: false, reason: cfg?.problem || NOT_CONFIGURED, shapes: { agent: false, gateway: false, actor: false } };
   return {
     configured: true,
-    shapes: { agent: Boolean(cfg.doors.agent), gateway: Boolean(cfg.doors.gateway) },
+    shapes: { agent: Boolean(cfg.doors.agent), gateway: Boolean(cfg.doors.gateway), actor: Boolean(cfg.doors.gateway) },
     user: cfg.user.name,
     issuerHost: new URL(cfg.issuer).host,
     doors: {
@@ -206,11 +208,14 @@ async function exchange(cfg, idToken, door, until) {
   return { status: r.status, accessToken: j.access_token || null, error: j.error_description || j.error || null, code: typeof j.error === "string" ? j.error.slice(0, 40) : null, params };
 }
 
-async function rpc(url, token, method, params, until) {
+async function rpc(url, token, method, params, until, actorToken = null) {
   const r = await http(url, {
     until,
     method: "POST",
-    headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer ${token}` },
+    headers: {
+      "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer ${token}`,
+      ...(actorToken ? { "x-actor-token": `Bearer ${actorToken}`, "x-actor-token-type": "urn:ietf:params:oauth:token-type:access_token" } : {}),
+    },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
     wantId: 1,
   });
@@ -219,6 +224,8 @@ async function rpc(url, token, method, params, until) {
   else { try { json = JSON.parse(r.text); } catch { json = null; } }
   return { status: r.status, headers: r.headers, text: r.text, json, truncated: r.truncated };
 }
+
+const publicUrl = (url) => { const u = new URL(url); return `${u.hostname === "127.0.0.1" || u.hostname === "localhost" ? `${u.protocol}//` : ""}${u.host}${u.pathname.replace(/\/$/, "")}`; };
 
 function challengeOf(headers) {
   const raw = headers.get("www-authenticate") || "";
@@ -242,14 +249,18 @@ const SPEC = {
     { ref: "RFC 9110 §15.5.2", note: "A 401 means no valid credentials for the target, and the response must carry a WWW-Authenticate challenge." },
     { ref: "RFC 9728 §5.1", note: "resource_metadata in that challenge is the URL of the protected resource's metadata." },
   ],
-  actor: [{ ref: "RFC 8693 §4.1", note: "A consumer looks at the top-level claims and the current actor; earlier actors in a nested act are informational." }],
+  actor: [
+    { ref: "RFC 8693 §4.1", note: "A consumer looks at the top-level claims and the current actor; earlier actors in a nested act are informational." },
+    { ref: "RFC 8693 §2.1", note: "The gateway relays X-Actor-Token as actor_token in its exchange. PingFederate validates the actor; the gateway does not validate it. This exchange demonstrates no may-act rule." },
+  ],
 };
 
 export async function runReal(cfg, { shape, refusal = false, deadlineMs = RUN_DEADLINE_MS } = {}) {
   if (!cfg?.ok) throw Object.assign(new Error(cfg?.problem || NOT_CONFIGURED), { status: 409 });
-  if (!["agent", "gateway"].includes(shape)) throw Object.assign(new Error("shape must be agent or gateway"), { status: 400 });
-  const door = cfg.doors[shape];
-  if (!door) throw Object.assign(new Error(`the ${shape} door is not configured (PFO_OBO_${shape.toUpperCase()}_DOOR)`), { status: 409 });
+  if (!["agent", "gateway", "actor"].includes(shape)) throw Object.assign(new Error("shape must be agent, gateway or actor"), { status: 400 });
+  const door = shape === "actor" ? cfg.doors.gateway : cfg.doors[shape];
+  const doorSetting = shape === "actor" ? "PFO_OBO_GATEWAY_DOOR" : `PFO_OBO_${shape.toUpperCase()}_DOOR`;
+  if (!door) throw Object.assign(new Error(`the ${shape} shape is not configured (${doorSetting})`), { status: 409 });
   const scrub = scrubber(cfg);
   const frames = [];
   const started = Date.now();
@@ -283,7 +294,7 @@ export async function runReal(cfg, { shape, refusal = false, deadlineMs = RUN_DE
     return {
       state: "ok",
       summary: `Signed in. The ID token's subject is ${info.claims?.sub ?? "?"}, valid ${info.lifetimeSec ?? "?"} s.`,
-      request: { method: "POST", url: `${new URL(cfg.issuer).host}/as/authorization.oauth2 → /pf-ws/authn/flows → /as/token.oauth2`, params: [
+      request: { method: "POST", url: `${publicUrl(cfg.issuer)}/as/authorization.oauth2 → /pf-ws/authn/flows → /as/token.oauth2`, params: [
         { name: "client_id", value: cfg.signin.client }, { name: "response_mode", value: "pi.flow" }, { name: "username", value: cfg.user.name }, { name: "password", value: "<not shown>" },
       ] },
       response: { status: 200 }, token: { kind: "ID token", ...info }, spec: [],
@@ -294,7 +305,7 @@ export async function runReal(cfg, { shape, refusal = false, deadlineMs = RUN_DE
   await timed("exchange", "Exchange for an access token (RFC 8693)", async () => {
     const x = await exchange(cfg, idToken, door, deadline);
     const request = {
-      method: "POST", url: `${new URL(cfg.issuer).host}/as/token.oauth2`,
+      method: "POST", url: `${publicUrl(cfg.issuer)}/as/token.oauth2`,
       params: [
         { name: "client authentication", value: `client_secret_basic as ${cfg.agentClient.id}` },
         ...Object.entries(x.params).map(([name, value]) => ({ name, value: value })),
@@ -304,12 +315,47 @@ export async function runReal(cfg, { shape, refusal = false, deadlineMs = RUN_DE
     if (!x.accessToken) return { state: "error", summary: `PingFederate refused the exchange (HTTP ${x.status}): ${scrub(x.error || "no reason").slice(0, 200)}`, request, response: { status: x.status, error: x.code }, spec: SPEC.exchange };
     access = x.accessToken;
     const info = tokenInfo(access);
-    return { state: "ok", summary: `Access token issued. sub ${info.claims?.sub ?? "?"}, act ${JSON.stringify(info.claims?.act ?? null)}, aud ${JSON.stringify(info.claims?.aud ?? null)}.`, request, response: { status: x.status }, token: { kind: "access token", ...info }, spec: [...SPEC.exchange, ...SPEC.token] };
+    return { state: "ok", summary: `Access token issued. sub ${info.claims?.sub ?? "?"}, act ${JSON.stringify(info.claims?.act ?? null)}, aud ${JSON.stringify(info.claims?.aud ?? null)}.`, request, response: { status: x.status }, token: { kind: "access token", ...info }, note: shape === "actor" ? "This exchange is still without an actor_token. The actor token goes only to the gateway in X-Actor-Token; the gateway includes it in its own exchange." : undefined, spec: [...SPEC.exchange, ...SPEC.token] };
   });
 
-  await timed("door", shape === "agent" ? "Call the door with that token" : "Call the gateway door with that token", async () => {
-    const r = await rpc(door.url, access, "tools/list", {}, deadline);
-    const request = { method: "POST", url: new URL(door.url).host + new URL(door.url).pathname, params: [{ name: "Authorization", value: `Bearer ${access}` }, { name: "jsonrpc method", value: "tools/list" }] };
+  let actorToken = null;
+  if (shape === "actor") {
+    await timed("actor-grant", "Issue the actor token (client credentials)", async () => {
+      const params = { grant_type: "client_credentials", resource: door.url, scope: "mcp" };
+      const request = {
+        method: "POST", url: `${publicUrl(cfg.issuer)}/as/token.oauth2`,
+        params: [{ name: "client authentication", value: `client_secret_basic as ${cfg.agentClient.id}` }, ...Object.entries(params).map(([name, value]) => ({ name, value }))],
+      };
+      const response = await http(`${cfg.issuer}/as/token.oauth2`, {
+        until: deadline, method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded", authorization: basic(cfg.agentClient.id, cfg.agentClient.secret) }, body: form(params),
+      });
+      let issued;
+      try { issued = JSON.parse(response.text); } catch { issued = {}; }
+      const publicRequest = request;
+      if (!issued.access_token) {
+        return { state: "error", summary: `PingFederate did not issue an access_token for the actor (HTTP ${response.status}): ${scrub(issued.error_description || issued.error || "no reason").slice(0, 200)}`, request: publicRequest, response: { status: response.status, error: issued.error ?? null }, spec: [] };
+      }
+      actorToken = issued.access_token;
+      const info = tokenInfo(actorToken);
+      return {
+        state: "ok", summary: `Actor token issued by the same PingFederate client. sub ${info.claims?.sub ?? "?"}, act ${JSON.stringify(info.claims?.act ?? null)}, scope ${info.claims?.scope ?? "?"}.`,
+        request: publicRequest, response: { status: response.status }, token: { kind: "actor access token", ...info }, isActor: true,
+        note: "The actor is the agent's own client-credentials token; PingFederate validates it during the gateway's exchange, not the gateway. This is not a SPIRE workload identity.", spec: SPEC.actor,
+      };
+    });
+  }
+
+  const shownActor = (control = false) => shape === "actor" ? (control ? MADE_UP_TOKEN : actorToken) : null;
+  await timed("door", shape === "agent" ? "Call the door with that token" : shape === "actor" ? "Call the gateway with subject and actor tokens" : "Call the gateway door with that token", async () => {
+    const r = await rpc(door.url, access, "tools/list", {}, deadline, shownActor());
+    const actor = shownActor();
+    const request = { method: "POST", url: publicUrl(door.url), params: [
+      { name: "Authorization", value: `Bearer ${access}` },
+      ...(actor ? [{ name: "X-Actor-Token", value: `Bearer ${actor}` }, { name: "X-Actor-Token-Type", value: "urn:ietf:params:oauth:token-type:access_token" }] : []),
+      { name: "jsonrpc method", value: "tools/list" },
+      ...(actor ? [{ name: "body", value: '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' }] : []),
+    ] };
     const challenge = { challenge: challengeOf(r.headers) };
     if (r.status === 401 || r.status === 403) return { state: "refused", summary: `The door refused the token: HTTP ${r.status}.`, request, response: { status: r.status, ...challenge }, spec: SPEC.refused };
     if (r.status !== 200) return { state: "error", summary: `The door answered HTTP ${r.status}, which is not an authorization decision.`, request, response: { status: r.status }, spec: [] };
@@ -327,10 +373,15 @@ export async function runReal(cfg, { shape, refusal = false, deadlineMs = RUN_DE
     };
   });
 
-  if (shape === "gateway") {
+  if (shape === "gateway" || shape === "actor") {
     await timed("whoami", `Ask the backend who it saw (${door.tool})`, async () => {
-      const r = await rpc(door.url, access, "tools/call", { name: door.tool, arguments: {} }, deadline);
-      const request = { method: "POST", url: new URL(door.url).host + new URL(door.url).pathname, params: [{ name: "Authorization", value: `Bearer ${access}` }, { name: "jsonrpc method", value: "tools/call" }, { name: "tool", value: door.tool }] };
+      const r = await rpc(door.url, access, "tools/call", { name: door.tool, arguments: {} }, deadline, shownActor());
+      const actor = shownActor();
+      const request = { method: "POST", url: publicUrl(door.url), params: [
+        { name: "Authorization", value: `Bearer ${access}` },
+        ...(actor ? [{ name: "X-Actor-Token", value: `Bearer ${actor}` }, { name: "X-Actor-Token-Type", value: "urn:ietf:params:oauth:token-type:access_token" }, { name: "body", value: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: door.tool, arguments: {} } }) }] : []),
+        { name: "jsonrpc method", value: "tools/call" }, { name: "tool", value: door.tool },
+      ] };
       if (r.status === 401 || r.status === 403) return { state: "refused", summary: `The gateway refused the call: HTTP ${r.status}.`, request, response: { status: r.status, challenge: challengeOf(r.headers) }, spec: SPEC.refused };
       if (r.status !== 200) return { state: "error", summary: `The gateway answered HTTP ${r.status}, which is not an authorization decision.`, request, response: { status: r.status, body: scrub(r.text).slice(0, 200) }, spec: [] };
       const text = (r.json?.result?.content || []).map((c) => (c?.type === "text" ? c.text : "")).join("\n");
@@ -338,22 +389,31 @@ export async function runReal(cfg, { shape, refusal = false, deadlineMs = RUN_DE
       try { seen = JSON.parse(text); } catch { seen = null; }
       if (!seen || typeof seen !== "object" || Array.isArray(seen) || typeof seen.subject !== "string") return { state: "error", summary: "The tool replied but not with the claims the backend saw.", request, response: { status: 200 }, spec: [] };
       const backend = { verifiedBy: seen.verifiedBy ?? null, issuer: seen.issuer ?? null, subject: seen.subject ?? null, audience: seen.audience ?? null, clientId: seen.clientId ?? null, scope: seen.scope ?? null, actor: seen.actor ?? null };
-      return { state: "ok", summary: `The backend verified the token itself. Subject ${backend.subject}, audience ${backend.audience}, actor ${JSON.stringify(backend.actor)}.`, request, response: { status: 200 }, backend, spec: SPEC.actor };
+      return { state: "ok", summary: `The backend verified the token itself. Subject ${backend.subject}, audience ${backend.audience}, actor ${JSON.stringify(backend.actor)}.`, request, response: { status: 200 }, backend, spec: shape === "actor" ? SPEC.actor : SPEC.token };
     });
   }
 
   if (refusal) {
-    await timed("refused", "Try the same call with a made-up token", async () => {
-      const r = await rpc(door.url, MADE_UP_TOKEN, "tools/list", {}, deadline);
-      const request = { method: "POST", url: new URL(door.url).host + new URL(door.url).pathname, params: [{ name: "Authorization", value: `Bearer ${MADE_UP_TOKEN}` }, { name: "jsonrpc method", value: "tools/list" }] };
+    await timed("refused", shape === "actor" ? "Send a valid subject with a made-up actor token" : "Try the same call with a made-up token", async () => {
+      const actor = shownActor(true);
+      const r = await rpc(door.url, shape === "actor" ? access : MADE_UP_TOKEN, "tools/list", {}, deadline, actor);
+      const request = { method: "POST", url: publicUrl(door.url), params: [
+        { name: "Authorization", value: `Bearer ${shape === "actor" ? access : MADE_UP_TOKEN}` },
+        ...(actor ? [{ name: "X-Actor-Token", value: `Bearer ${actor}` }, { name: "X-Actor-Token-Type", value: "urn:ietf:params:oauth:token-type:access_token" }] : []),
+        { name: "jsonrpc method", value: "tools/list" },
+      ] };
       const challenge = challengeOf(r.headers);
       let body = null;
       try { body = JSON.parse(r.text); } catch { body = null; }
-      const refused = r.status === 401 || r.status === 403;
+      const expectedActor502 = shape === "actor" && r.status === 502 && body?.error === "upstream_error" && /Failed to exchange delegation token/.test(String(body.error_description || ""));
+      const refused = r.status === 401 || r.status === 403 || expectedActor502;
+      const controlSummary = expectedActor502 ? "Refused: HTTP 502. PingFederate refused the garbage actor during the gateway's exchange; the gateway did not validate the actor token. The backend was not called."
+        : shape === "actor" && refused ? `Refused: HTTP ${r.status}. This direct gateway refusal is not the expected PingFederate actor-exchange HTTP 502.`
+        : `Refused: HTTP ${r.status}${challenge.present ? " with a WWW-Authenticate challenge" : " (no challenge header)"}.`;
       return {
         state: refused ? "refused" : "error",
-        summary: refused ? `Refused: HTTP ${r.status}${challenge.present ? " with a WWW-Authenticate challenge" : " (no challenge header)"}.` : `Expected a refusal but the door answered ${r.status}.`,
-        request, response: { status: r.status, challenge, error: body ? { error: body.error ?? null, error_description: body.error_description ?? null } : null }, spec: SPEC.refused,
+        summary: refused ? controlSummary : `Expected a refusal but the door answered ${r.status}.`,
+        request, response: { status: r.status, challenge, error: body ? { error: body.error ?? null, error_description: body.error_description ?? null } : null }, spec: shape === "actor" ? SPEC.actor : SPEC.refused,
       };
     });
   }

@@ -183,5 +183,8 @@ export const SCENARIOS = [
   { id: "wrong-audience", label: "Wrong audience (default ATM served it)", tool: "SearchIndexTool", scope: "mcp", expect: "reject-audience" },
   { id: "no-grant", label: "No grant rule matched", tool: "SearchIndexTool", scope: "billing:other", expect: "reject-grant" },
   { id: "garbage", label: "Garbage bearer", tool: "SearchIndexTool", scope: "mcp", expect: "reject-signature" },
-  { id: "autonomous", label: "Autonomous shape (no user, no act)", tool: "SearchIndexTool", scope: "mcp", expect: "reject-autonomous" }
+  { id: "autonomous", label: "Autonomous shape (no user, no act)", tool: "SearchIndexTool", scope: "mcp", expect: "reject-autonomous" },
+  { id: "actor-one-token", label: "Two tokens (actor): one token", group: "Two tokens (actor)", tool: "whoami", scope: "mcp whoami:read", expect: "allow" },
+  { id: "actor-two-tokens", label: "Two tokens (actor): two tokens", group: "Two tokens (actor)", tool: "whoami", scope: "mcp whoami:read", expect: "allow" },
+  { id: "actor-garbage-actor", label: "Two tokens (actor): garbage actor", group: "Two tokens (actor)", tool: "whoami", scope: "mcp whoami:read", expect: "refuse-actor" }
 ];
