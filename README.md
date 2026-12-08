@@ -16,13 +16,17 @@ for real.
 5. Cedar AI policy — one tool blocked unless the token carries the scope, and unless `act.sub` is the approved agent (the claims form is validated on the real console, simulated here).
 6. Pass Agent Token — the token is forwarded unchanged; the backend verifies it itself.
 
-Nine scenarios: happy path (read + admin tiers), Cedar block by scope, Cedar block by `act.sub` (a second trusted agent), `act` emitted as text, wrong
-audience, no matching grant, garbage bearer, autonomous shape (no user, no `act`).
+Twelve scenarios: the nine original outcomes (happy path read + admin tiers, Cedar block by scope, Cedar block by `act.sub` of a second trusted agent, `act` emitted as text, wrong
+audience, no matching grant, garbage bearer, autonomous shape with no user or `act`), plus the grouped **Two tokens (actor)** choice with **One token**, **Two tokens** and **Garbage actor** outcomes.
+
+The actor choice models gateway OBO, not the original Pass Agent Token chain. `sub` stays the person. The gateway's outer `act` names the actor (its own identity when no actor token is sent; the agent client when `X-Actor-Token` is sent), with the agent nested inside it. The agent's first exchange does not include `actor_token`; only the gateway receives that separately issued token. The same PingFederate client issues both the agent's delegated token and the actor's `client_credentials` token; PingFederate—not the gateway—validates the actor during the gateway's exchange. This demonstrates no `may_act` rule, SPIRE actor or raw-user subject token.
+
+All three Mock actor outcomes are computed in-process and explicitly labelled simulated. Header values are placeholders, not raw tokens. A garbage actor produces the expected HTTP 502 exchange refusal and no backend `whoami`.
 
 Under each run the page shows **What Privilege did** (the family's shared trace panel): the request
-the agent sent to the simulated gateway, the reply, and the four checks in between (workload token,
-grant, Cedar, backend), each marked `checked` because the lab's own simulated gateway computed it
-and `skipped` when an earlier check refused the call. No token is shown, only its length.
+the agent sent to the simulated gateway, the reply, and the checks computed by the lab. Original scenarios show
+workload token, grant, Cedar and backend; actor scenarios instead show the actor issuance, gateway exchange and
+backend when reached, with no fabricated Pass Agent Token checks. Unreached original checks are `skipped`. No raw token appears in a trace.
 
 The Issues panel is the customer story: what Privilege does here, what it can't (yet), and every
 trap that cost us time — with the fix for each.
@@ -56,9 +60,11 @@ Mock / Real toggle in the header.
     the token goes to the Privilege door, which lists tools. Optionally a made-up token is refused.
   - **Gateway OBO (Auth Mode OBO):** the same, then the gateway makes its own exchange for the backend, and a tool on the
     backend reports the claims it received (subject, audience, the nested `act` chain).
+  - **Two tokens (actor):** reuses the Gateway OBO door and settings. After the normal sign-in and agent exchange, the agent client makes a separate `client_credentials` grant with `resource=<gateway door>` and `scope=mcp`. `tools/list` and then `whoami` carry `Authorization: Bearer <agent token>`, `X-Actor-Token: Bearer <actor token>` and `X-Actor-Token-Type: urn:ietf:params:oauth:token-type:access_token`. The garbage-actor control reuses a valid subject; HTTP 502 is its expected refusal and ends that control without `whoami`.
   - Real reaches only the hosts named in the settings (the PingFederate issuer and the door hosts; the netguard allows exactly those, and Mock takes them away again).
     Tokens are shown in full (this is a demo; the family shows tokens raw) next to their decoded claims. Client secrets
-    and the person's password are write-only: never returned, shown or logged. What Privilege checked is not reported as if the gateway said it: a real gateway returns no
+    and the person's password are write-only: never returned, shown or logged. Actor issuance is `info`, not an allow decision; gateway replies are `response` rows rather than product-log evidence.
+    What Privilege checked is not reported as if the gateway said it: a real gateway returns no
     per-check detail, so the door frame says accepted or refused and labels the checks inferred.
   - Docker: `docker compose up --build -d` reads `.env` through compose's `env_file` (optional; needs Compose 2.24 or later). Compose treats `$` and ` #` in values specially, so single-quote a password or secret that contains them. The publish stays `127.0.0.1` only.
 - The video build lives in `video/` (script first, then a sample, then the live take). The public video (recorded live in Real mode on the 5bfb4e12 tenant, monitor and laptop cuts): [release `pf-privilege-obo-lab-video-2026-11-25`](https://github.com/curtismu7/pf-privilege-obo-LAB/releases/tag/pf-privilege-obo-lab-video-2026-11-25).
@@ -74,8 +80,9 @@ log line), `logged` (Real: a line read from the product's own log) or `not-logge
 
 - **The lab's own decisions** are written to stdout, one line each: `[time] INFO: pf-privilege-obo-lab decision layer=… check=… actor=… result=passed|stopped|unclear mode=…`.
   No token, ever. The lines use none of the words the family's matchers read, so a lab line can never become a `logged` row on the wrong layer.
-- **Mock** rows: the sign-in and exchange the mock issuer did, the workload-identity check (gateway layer), the grant and AI policy (Privilege layer) and the backend,
-  each only if `runChain` reached it. An earlier refusal leaves the later layers `not-logged`.
+- **Mock** rows: original scenarios show the sign-in, exchange, workload-identity check, grant, AI policy and backend that `runChain` reached;
+  actor scenarios instead show the sign-in, agent exchange, simulated actor issuance, gateway exchange and any backend reply. None claims product-log evidence.
+  An earlier refusal leaves later layers `not-logged`; a garbage actor has no backend row.
 - **Real** rows: one `response` row per frame the run received (PingFederate's sign-in and exchange replies, the door's status, the backend's report), plus any `logged` row the
   Elasticsearch reader finds. Without `RUN_OBS_ES_URL` and `RUN_OBS_ES_READ_APIKEY` the log layers say `unreachable` and what to set; the lab keeps working.
 - **Outcomes**: only a policy point's decision is `allowed` or `refused` (the exchange, the workload-identity check, the grant, Cedar, the door, the backend). A sign-in or a client-credentials issuance is `info`
@@ -101,12 +108,13 @@ log line), `logged` (Real: a line read from the product's own log) or `not-logge
 
 ## Tests
 
-- `test/server.test.js` — 18 node --test tests (chain scenarios, host/origin guards, token hygiene).
+- `test/server.test.js` — chain scenarios, host/origin guards and token hygiene, including the one-token, two-token and garbage-actor Mock outcomes.
 - `test/gateway-trace.test.js` + `test/gateway-trace-panel.test.jsx` (and the vendored
   `web/src/gateway-trace/gateway-trace.test.jsx`) — the vendored files' sha256 pin, the trace of
   every scenario through `assertTrace`, no token in a trace, and the panel in the page.
-- `test/web.test.jsx` + `test/flowsim-logic.test.jsx` — 11 vitest tests (mode modal, mode toggle,
-  theme picker, scenario runs, Reset semantics, scenario-tool precedence).
+- `test/web.test.jsx` + `test/flowsim-logic.test.jsx` — mode modal, mode toggle,
+  theme picker, scenario runs, Reset semantics, scenario-tool precedence and all three Mock actor outcomes.
+- `test/obo-real.test.js` + `test/real-obo.test.jsx` — fully stubbed Real traffic, actor headers and refusal boundaries, and the Real page. No tenant is contacted.
 
 ## Attribution
 

@@ -171,6 +171,12 @@ export default function App() {
   };
 
   const data = catalog.data;
+  const actorGroup = (actorOutcome = "actor-two-tokens") => {
+    const outcome = data?.scenarios.find((s) => s.id === actorOutcome);
+    return outcome && { ...outcome, id: "actor-group", label: "Two tokens (actor)", actorOutcome };
+  };
+  const selectActorOutcome = (actorOutcome) => setActiveScenario(actorGroup(actorOutcome));
+  const scenarioChoices = [...(data?.scenarios || []).filter((s) => !s.group), ...data?.scenarios.some((s) => s.group === "Two tokens (actor)") ? [actorGroup(activeScenario?.actorOutcome)] : []];
   return (
     <div className="app">
       <header className="shell-bar">
@@ -222,8 +228,8 @@ export default function App() {
           <RealObo onRan={ran} />
         ) : (
           <>
-            <ScenarioPicker scenarios={(data && data.scenarios) || []} active={activeScenario} onSelect={setActiveScenario} />
-            <FlowSim catalog={data} activeScenario={activeScenario} speed={speed} onScenarioDone={(r) => ran(r?.id)} />
+            <ScenarioPicker scenarios={scenarioChoices} active={activeScenario} onSelect={(scenario, actorOutcome) => setActiveScenario(actorOutcome ? actorGroup(actorOutcome) : scenario)} />
+            <FlowSim catalog={data} activeScenario={activeScenario} onActorOutcome={selectActorOutcome} speed={speed} onScenarioDone={(r) => ran(r?.id)} />
           </>
         )}
         <div className="run-obs-slot">

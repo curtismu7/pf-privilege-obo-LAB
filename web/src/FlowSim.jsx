@@ -1,14 +1,15 @@
-import React, { useMemo, useState, useEffect } from "react";
+import React, { useState, useEffect } from "react";
 import ReactFlow, { Background, Controls, MarkerType } from "reactflow";
 import "reactflow/dist/style.css";
 import { postJson } from "./api.js";
-import { getDiagram } from "./diagram-data.js";
+import { getDiagram, getActorDiagram } from "./diagram-data.js";
 import Json from "./components/JsonPane.jsx";
 import GatewayTrace from "./gateway-trace/GatewayTrace";
 
 // Studio diagram data (rule 17): nodes/edges come from data/diagram.json
 // (diagram-studio/1 schema) - never hand-built here.
 const studio = getDiagram();
+const actorStudio = getActorDiagram();
 
 // Map studio groups to lane accents.
 const GROUP_COLOR = {
@@ -21,8 +22,8 @@ const GROUP_COLOR = {
   tools: "var(--lane-mcp, #1baf7a)"
 };
 
-function studioNodes() {
-  return studio.nodes.map((n) => ({
+function studioNodes(diagram = studio) {
+  return diagram.nodes.map((n) => ({
     id: n.id,
     position: { x: n.x ?? 0, y: n.y ?? 0 },
     data: {
@@ -36,8 +37,8 @@ function studioNodes() {
   }));
 }
 
-function studioEdges() {
-  return (studio.edges || []).map((e, i) => ({
+function studioEdges(diagram = studio) {
+  return (diagram.edges || []).map((e, i) => ({
     id: e.id || `se${i}`,
     source: e.source,
     target: e.target,
@@ -46,25 +47,45 @@ function studioEdges() {
   }));
 }
 
-// Which diagram node each chain hop lands on (for walk colouring).
-const HOP_INDEX_TO_EDGE = { 0: 2, 1: 3, 2: 4, 3: 5 };
+const isActorScenario = (scenario) => scenario?.id === "actor-group" || scenario?.group === "Two tokens (actor)";
 
-export default function FlowSim({ catalog, activeScenario, onScenarioDone, speed }) {
+export default function FlowSim({ catalog, activeScenario, onActorOutcome, onScenarioDone, speed }) {
+  const actorFlow = isActorScenario(activeScenario);
+  const diagram = actorFlow ? actorStudio : studio;
   const [nodes, setNodes] = useState(() => studioNodes());
   const [edges, setEdges] = useState(() => studioEdges());
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState(null);
   const [walkIndex, setWalkIndex] = useState(-1);
   const [tool, setTool] = useState("SearchIndexTool");
+  const [actorOutcome, setActorOutcome] = useState("actor-two-tokens");
+  const actorOptions = (catalog?.scenarios || []).filter((s) => s.group === "Two tokens (actor)");
+  const chosenActor = actorOptions.find((s) => s.id === actorOutcome);
 
   useEffect(() => {
-    if (!activeScenario) return;
+    if (!activeScenario || activeScenario.id === "actor-group") return;
     run(activeScenario);
   }, [activeScenario]);
 
+  useEffect(() => {
+    if (activeScenario?.actorOutcome) setActorOutcome(activeScenario.actorOutcome);
+  }, [activeScenario?.actorOutcome]);
+
+  useEffect(() => {
+    setNodes(studioNodes(diagram));
+    setEdges(studioEdges(diagram));
+    setResult(null);
+    setWalkIndex(-1);
+  }, [actorFlow]);
+
+  useEffect(() => {
+    if (actorFlow && chosenActor?.tool) setTool(chosenActor.tool);
+    else if (!actorFlow && tool === "whoami") setTool("SearchIndexTool");
+  }, [chosenActor?.tool, actorFlow]);
+
   const reset = () => {
-    setNodes(studioNodes().map((n) => ({ ...n, position: { ...n.position } })));
-    setEdges(studioEdges().map((e) => ({ ...e, animated: true, style: undefined, labelStyle: undefined, markerEnd: undefined })));
+    setNodes(studioNodes(diagram).map((n) => ({ ...n, position: { ...n.position } })));
+    setEdges(studioEdges(diagram).map((e) => ({ ...e, animated: true, style: undefined, labelStyle: undefined, markerEnd: undefined })));
     setResult(null);
     setWalkIndex(-1);
   };
@@ -93,29 +114,40 @@ export default function FlowSim({ catalog, activeScenario, onScenarioDone, speed
     window.dispatchEvent(new CustomEvent("pfo:run-start"));
     // Walk the SSO -> exchange -> run chain with the chosen scenario.
     const delay = (ms) => new Promise((r) => setTimeout(r, ms / (speed || 1)));
-    await delay(500);
-    colorEdge(0, true); // SSO
-    await delay(500);
+    const actor = isActorScenario(scenario);
+    if (scenario.id === "actor-group") scenario = catalog?.scenarios?.find((s) => s.id === actorOutcome);
+    if (!scenario) {
+      setRunning(false);
+      window.dispatchEvent(new CustomEvent("pfo:run-end", { detail: { ok: false } }));
+      return;
+    }
+    if (!actor) {
+      await delay(500);
+      colorEdge(0, true); // SSO
+      await delay(500);
+    }
     // The user comes from the vertical cast (server-side fill uses the pack default).
     const ex = await postJson("/api/exchange", { user: catalog && catalog.cast ? catalog.cast.castUser : "priya.nair" });
-    colorEdge(1, ex.status === 200);
+    if (!actor) colorEdge(1, ex.status === 200);
     await delay(500);
 
     // The scenario's own tool wins; the picker is the fallback for custom runs.
     const effectiveTool = scenario.tool || tool;
-    if (scenario.tool && scenario.tool !== tool) setTool(scenario.tool);
+    if (!actor && scenario.tool && scenario.tool !== tool) setTool(scenario.tool);
     const runRes = await postJson("/api/run", {
       scenario: scenario.id,
       subjectToken: ex.body && ex.body.token,
       tool: effectiveTool
     }).catch(() => null);
     const hops = (runRes && runRes.body && runRes.body.hops) || [];
-    // Walk edges 2..5 in step with the server hops; the first server hop (nhi)
-    // lands on edge 2 (agent -> nhi).
-    for (let h = 0; h < hops.length && h < 4; h++) {
+    // The actor diagram walks only the actual hops: issuance when issued, then the
+    // gateway exchange and, on success, backend. Nothing is mapped to NHI/grant/Cedar.
+    const actorEdges = { "actor-grant": 0, "actor-exchange": 1, backend: 2 };
+    for (let h = 0; h < hops.length && h < (actor ? 3 : 4); h++) {
       const hop = hops[h];
+      if (actor && hop.stage === "actor-grant" && scenario.id === "actor-one-token") continue;
       setWalkIndex(h);
-      colorEdge(2 + h, hop.ok);
+      colorEdge(actor ? actorEdges[hop.stage] : h + 2, hop.ok);
       await delay(600);
       if (!hop.ok) break;
     }
@@ -129,12 +161,12 @@ export default function FlowSim({ catalog, activeScenario, onScenarioDone, speed
 
   return (
     <section className="card" data-testid="flow-sim">
-      <h2>{studio.title}</h2>
-      <p className="hint">{studio.lede}</p>
+      <h2>{diagram.title}</h2>
+      <p className="hint">{diagram.lede}</p>
       <div className="flow-controls">
-        <label htmlFor="tool-select">Tool: </label>
-        <select id="tool-select" value={tool} onChange={(e) => setTool(e.target.value)}>
-          {["ListIndexTool", "SearchIndexTool", "ClusterHealthTool", "CountTool"].map((t) => (
+        <label htmlFor="tool-select">Tool: {actorFlow ? `fixed to ${chosenActor?.tool || tool}` : ""}</label>
+        <select id="tool-select" value={tool} onChange={(e) => setTool(e.target.value)} disabled={actorFlow} aria-label="Tool:">
+          {(actorFlow ? [chosenActor?.tool || "whoami"] : ["ListIndexTool", "SearchIndexTool", "ClusterHealthTool", "CountTool"]).map((t) => (
             <option key={t}>{t}</option>
           ))}
         </select>
@@ -144,7 +176,13 @@ export default function FlowSim({ catalog, activeScenario, onScenarioDone, speed
         <button type="button" onClick={reset} disabled={running}>
           Reset
         </button>
-        <span className="hint">Speed comes from the header control; Reset restores box positions.</span>
+        {activeScenario?.id === "actor-group" ? (
+          <label htmlFor="actor-outcome-select">Actor outcome (simulated):{" "}
+            <select id="actor-outcome-select" value={actorOutcome} onChange={(e) => { setActorOutcome(e.target.value); onActorOutcome?.(e.target.value); }} data-testid="actor-outcome-select">
+              {actorOptions.map((s) => <option key={s.id} value={s.id}>{s.label.replace("Two tokens (actor): ", "")}</option>)}
+            </select>
+          </label>
+        ) : <span className="hint">Speed comes from the header control; Reset restores box positions.</span>}
       </div>
       <div className="flow-canvas" style={{ height: 520 }}>
         <ReactFlow
@@ -163,7 +201,7 @@ export default function FlowSim({ catalog, activeScenario, onScenarioDone, speed
       </div>
       {result && (
         <div className={`run-result ${result.ok ? "ok" : "refused"}`} data-testid="run-result">
-          <strong>{result.ok ? "ALLOWED" : "REFUSED"}</strong> (HTTP {result.http}) —{" "}
+          <strong>{result.actorScenario ? `MOCK — ${result.ok ? "ALLOWED" : "REFUSED"}` : result.ok ? "ALLOWED" : "REFUSED"}</strong> (HTTP {result.http}) —{" "}
           {result.hops.map((h, i) => (
             <span key={i} className={h.ok ? "hop-ok" : "hop-bad"}>
               {h.stage}
@@ -171,6 +209,15 @@ export default function FlowSim({ catalog, activeScenario, onScenarioDone, speed
             </span>
           ))}
           <p className="run-reason">{result.hops.at(-1).reason}</p>
+          {result.actorScenario && (
+            <div data-testid="actor-evidence">
+              <p className="hint">Labels, not measurements: this entire result is a simulation computed by this lab. <code>Authorization</code> carries the subject (<code>sub</code> = user). <code>X-Actor-Token</code> is the actor issued by the same PingFederate client using client credentials; its type is <code>urn:ietf:params:oauth:token-type:access_token</code>.</p>
+              <p className="hint">PingFederate—not the gateway—validates the actor during the gateway's exchange. No may-act rule is shown. SPIRE actors and a raw user subject token are outside this demo.</p>
+              <Json value={result.headers} label="Mock gateway headers" testId="actor-headers" />
+              {result.actorToken?.claims && <details><summary>Mock client-credentials actor</summary><Json value={result.actorToken.claims} label="Mock actor claims" testId="actor-claims" hot={["mock"]} /> sha256/8 {result.actorToken.hash}</details>}
+              {result.backend && <details open><summary>Backend actor chain returned by the simulated gateway exchange</summary><Json value={result.backend} label="Mock backend actor chain" testId="actor-backend" hot={["mock"]} /></details>}
+            </div>
+          )}
           {result.token && result.token.claims && (
             <details>
               <summary>Token claims (mock, labelled)</summary>
@@ -181,7 +228,7 @@ export default function FlowSim({ catalog, activeScenario, onScenarioDone, speed
       )}
       <GatewayTrace
         source="mock"
-        exchanges={result && result.trace ? [{ step: 1, title: `Agent calls the gateway: tools/call ${result.tool}`, status: result.trace.response ? result.trace.response.status : null, trace: result.trace }] : []}
+        exchanges={result && result.trace ? [{ step: 1, title: result.actorScenario ? "Agent calls the gateway: tools/list, then whoami if accepted" : `Agent calls the gateway: tools/call ${result.tool}`, status: result.trace.response ? result.trace.response.status : null, trace: result.trace }] : []}
       />
     </section>
   );

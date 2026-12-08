@@ -14,7 +14,17 @@ beforeAll(() => {
 });
 afterEach(() => { cleanup(); setJsonView("raw"); });
 
-const CONFIG = { configured: true, shapes: { agent: true, gateway: true }, user: "demo-person", issuerHost: "pf.example", doors: {} };
+const CONFIG = { configured: true, shapes: { agent: true, gateway: true, actor: true }, user: "demo-person", issuerHost: "pf.example", doors: {} };
+const actorRun = () => ({
+  ...RUN,
+  shape: "actor",
+  frames: [
+    ...RUN.frames.slice(0, 2),
+    { n: 3, id: "actor-grant", title: "Issue the actor token (client credentials)", state: "ok", ms: 20, summary: "Actor token issued: sub = agent-client, no act.", request: { method: "POST", url: "pf.example/as/token.oauth2", params: [{ name: "resource", value: "https://gw.example/app/mcp" }, { name: "scope", value: "mcp" }] }, response: { status: 200 }, token: { kind: "actor access token", raw: "actor.raw.token", hash: "d34db33f", length: 800, lifetimeSec: 300, claims: { sub: "agent-client", scope: "mcp" } }, note: "The actor is the agent's own client-credentials token; PingFederate validates it during the gateway's exchange, not the gateway. This is not a SPIRE workload identity." },
+    { n: 4, id: "door", title: "Call the gateway with subject and actor tokens", state: "ok", ms: 30, summary: "Accepted: HTTP 200 with whoami.", request: { method: "POST", url: "gw.example/app/mcp", params: [{ name: "Authorization", value: "Bearer access.raw.token" }, { name: "X-Actor-Token", value: "Bearer actor.raw.token" }, { name: "X-Actor-Token-Type", value: "urn:ietf:params:oauth:token-type:access_token" }] }, response: { status: 200 }, spec: [] },
+    { n: 5, id: "whoami", title: "Ask the backend who it saw (whoami)", state: "ok", ms: 30, summary: "The backend verified.", request: { method: "POST", url: "gw.example/app/mcp", params: [{ name: "X-Actor-Token", value: "Bearer actor.raw.token" }] }, response: { status: 200 }, backend: { subject: "demo-person", actor: { sub: "agent-client", act: { sub: "agent-client" } } }, spec: [] }
+  ]
+});
 const RUN = {
   shape: "agent", ok: true, ms: 1234, at: "2026-11-22T00:00:00Z", user: "demo-person",
   frames: [
@@ -96,6 +106,27 @@ describe("Real OBO page", () => {
     await waitFor(() => expect(screen.getByTestId("real-obo-unconfigured")).toBeTruthy());
     expect(screen.getByTestId("real-obo-run").disabled).toBe(true);
     expect(screen.getByRole("button", { name: /Agent-side/ }).disabled).toBe(true);
+  });
+
+  it("Two tokens (actor) explains the roles, posts that shape, and shows the actor token and both gateway headers", async () => {
+    const calls = mockFetch({ run: actorRun() });
+    render(<RealObo />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Two tokens (actor)" })).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Two tokens (actor)" }));
+    expect(screen.getByText(/same PingFederate client gets an actor token/).textContent).toMatch(/no may-act rule/);
+    expect(screen.getByText(/same PingFederate client gets an actor token/).textContent).toMatch(/SPIRE actors and a raw user token as subject are outside/);
+    expect(screen.getByLabelText(/garbage actor/)).toBeTruthy();
+    fireEvent.click(screen.getByTestId("real-obo-run"));
+    await waitFor(() => expect(screen.getByTestId("real-obo-frames")).toBeTruthy());
+    expect(calls.find((c) => c.path === "/api/real/obo/run").body).toEqual({ shape: "actor", refusal: true });
+    fireEvent.click(screen.getByTestId("frame-3"));
+    await waitFor(() => expect(screen.getByTestId("frame-token").textContent).toBe("actor.raw.token"));
+    expect(screen.getByTestId("frame-detail").textContent).toMatch(/Decoded actor access token/);
+    fireEvent.click(screen.getAllByRole("button", { name: "Close" })[0]);
+    fireEvent.click(screen.getByTestId("frame-4"));
+    await waitFor(() => expect(screen.getByText("X-Actor-Token")).toBeTruthy());
+    expect(screen.getByText("X-Actor-Token-Type")).toBeTruthy();
+    expect(screen.getByTestId("frame-detail").textContent).toMatch(/urn:ietf:params:oauth:token-type:access_token/);
   });
 
   it("a refused run request shows the server's reason", async () => {

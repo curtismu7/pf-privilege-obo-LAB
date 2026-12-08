@@ -158,7 +158,7 @@ input {
 }
 
 .hop-ok {
-  color: var(--obo-ok-edge);
+  color: var(--status-ok, var(--obo-ok-edge));
   font-weight: 600;
 }
 

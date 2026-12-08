@@ -51,7 +51,7 @@ export function mintSubjectToken({ user, clientId, issuer }) {
 }
 
 // The OBO token: PF token exchange output. sub = user, act.sub = agent.
-export function mintOboToken({ user, agent, clientId, audience, scope, issuer, actIsText = false, withAct = true }) {
+export function mintOboToken({ user, agent, clientId, audience, scope, issuer, actIsText = false, withAct = true, actor }) {
   const now = Math.floor(Date.now() / 1000);
   const payload = {
     iss: issuer,
@@ -63,6 +63,6 @@ export function mintOboToken({ user, agent, clientId, audience, scope, issuer, a
     exp: now + 300,
     mock: true
   };
-  if (withAct) payload.act = actIsText ? "{}" : { sub: agent };
+  if (withAct) payload.act = actIsText ? "{}" : { sub: agent, ...(actor ? { act: { sub: actor } } : {}) };
   return sign(payload);
 }

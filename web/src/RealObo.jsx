@@ -10,6 +10,7 @@ import { useApi, postJson } from "./api.js";
 const SHAPES = [
   { id: "agent", label: "Agent-side (Pass Agent Token)", blurb: "The agent trades the person's ID token for an access token and calls the door. Privilege checks the token." },
   { id: "gateway", label: "Gateway OBO (Auth Mode OBO)", blurb: "The same exchange, then the gateway makes a second one for the backend, and the backend reports what it saw." },
+  { id: "actor", label: "Two tokens (actor)", blurb: "After the subject exchange, the same PingFederate client gets an actor token with client_credentials. Authorization carries the subject (sub = user); X-Actor-Token carries that actor. PingFederate validates the actor during the gateway's exchange—the gateway does not—and there is no may-act rule. SPIRE actors and a raw user token as subject are outside this demo." },
 ];
 const PILL = { ok: "pill yes", refused: "pill partial", error: "pill no", skipped: "pill" };
 const STATE_WORD = { ok: "ok", refused: "refused", error: "failed", skipped: "skipped" };
@@ -38,6 +39,7 @@ function FrameDetail({ frame }) {
           <Json value={frame.response} label="Response" testId="frame-response" decode={false} />
         </section>
       )}
+      {frame.note && <p className="hint" data-testid="frame-note">{frame.note}</p>}
       {frame.token && (
         <section>
           <h3>Decoded {frame.token.kind}</h3>
@@ -80,7 +82,7 @@ export default function RealObo({ onRan }) {
   const cfg = view.data;
   const available = (id) => Boolean(cfg?.shapes?.[id]);
   // The default is the first shape that is configured, so a lab with only the gateway door starts on it.
-  const shape = picked ?? (available("agent") ? "agent" : available("gateway") ? "gateway" : "agent");
+  const shape = picked ?? (available("agent") ? "agent" : available("gateway") ? "gateway" : available("actor") ? "actor" : "agent");
   const choose = (id) => { setPicked(id); setRun(null); setError(null); setOpen(null); };
 
   const start = async () => {
@@ -118,7 +120,7 @@ export default function RealObo({ onRan }) {
       </div>
       <p className="hint">{SHAPES.find((s) => s.id === shape).blurb}</p>
       <div className="flow-controls">
-        <label><input type="checkbox" checked={refusal} onChange={(e) => setRefusal(e.target.checked)} /> Also try a refused call (a made-up token)</label>
+        <label><input type="checkbox" checked={refusal} onChange={(e) => setRefusal(e.target.checked)} /> {shape === "actor" ? "Also send a valid subject with a garbage actor (expected HTTP 502)" : "Also try a refused call (a made-up token)"}</label>
         <button type="button" className="real-run" disabled={busy || !available(shape)} onClick={start} data-testid="real-obo-run">
           {busy ? "Running…" : "Run live"}
         </button>

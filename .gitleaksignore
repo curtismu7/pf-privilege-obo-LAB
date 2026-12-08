@@ -1,0 +1,3 @@
+# False positive on the phrase "NHI/grant/Cedar chain" in explanatory diagram prose; not a credential.
+# This exact fingerprint is obsolete as soon as that sentence or line changes; all other findings remain enabled.
+fa124fd30ca733d2c5a58362f0f624c1574147a8:data/actor-diagram.json:generic-api-key:5

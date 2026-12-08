@@ -68,12 +68,22 @@ export function observeMockRun({ run, who = {}, minted = true }) {
   // Issuing a token is not a policy point's decision: a sign-in and a client-credentials issuance are `info`. Only the OBO exchange (the mock issuer
   // answered it with a token, as PingFederate does in Real) is `allowed`. who.actState: "object" (act.sub is a string), "malformed" (an act that
   // is not such an object, for example text) or "absent" (no act claim: the autonomous shape, sub = the agent, no person behind it).
-  if (minted && run.subjectToken && who.actState !== 'absent') {
+  if (minted && (run.subjectToken || run.actorScenario) && who.actState !== 'absent') {
     out.push({ ...base, actor: who.sub || 'unknown', layer: 'person', check: 'sign-in', outcome: 'info', product: 'lab mock issuer',
       message: `Mock sign-in of ${text(who.sub, 60)}: the mock issuer issued a person token (an issuance, not a decision)`, detail: {} });
   }
   if (minted) {
-    if (who.actState === 'object') {
+    if (run.actorScenario) {
+      out.push({ ...base, actClient: who.actor, layer: 'agent', check: 'exchange', outcome: 'allowed', product: 'lab mock issuer',
+        message: `Mock subject exchange: the mock issuer issued an access token for ${text(who.sub, 60)} acting as ${text(who.actor, 60)}`, detail: {} });
+      for (const hop of run.hops) {
+        if (hop.stage === 'actor-grant' && (hop.control || !run.actorToken)) continue;
+        const actor = hop.stage === 'actor-grant' ? who.actor : (run.backend?.actor?.sub || who.actor);
+        const layer = hop.stage === 'actor-grant' ? 'agent' : hop.stage === 'actor-exchange' ? 'gateway' : 'resource';
+        const outcome = hop.info ? 'info' : hop.ok ? 'allowed' : 'refused';
+        out.push({ ...base, actor, layer, check: hop.stage, outcome, product: `lab mock ${layer === 'resource' ? 'backend' : layer === 'gateway' ? 'gateway' : 'issuer'}`, message: text(hop.reason), detail: { http: run.http } });
+      }
+    } else if (who.actState === 'object') {
       out.push({ ...base, actClient: who.actor, layer: 'agent', check: 'exchange', outcome: 'allowed', product: 'lab mock issuer',
         message: `Mock exchange: the mock issuer issued an access token for ${text(who.sub, 60)} acting as ${text(who.actor, 60)}`, detail: {} });
     } else if (who.actState === 'malformed') {
@@ -89,7 +99,8 @@ export function observeMockRun({ run, who = {}, minted = true }) {
   const PASSED = { nhi: 'The workload identity check passed', grant: 'The grant check passed', cedar: 'No AI policy (Cedar) refused the call', backend: 'The backend verified the forwarded token' };
   for (const hop of run.hops) {
     const where = ROW[hop.stage];
-    if (!where) continue;
+    // The actor branch owns its gateway-OBO backend row; the Pass Agent Token mapping is a separate model.
+    if (!where || (run.actorScenario && hop.stage === 'backend')) continue;
     out.push({ ...base, layer: where[0], check: hop.stage, outcome: hop.ok ? 'allowed' : 'refused', product: `lab mock ${where[0] === 'resource' ? 'backend' : 'Privilege door'}`,
       message: hop.ok ? PASSED[hop.stage] : `The ${where[1]} check stopped the call: ${text(hop.reason, 160)}`,
       detail: { http: run.http } });
@@ -101,6 +112,7 @@ export function observeMockRun({ run, who = {}, minted = true }) {
 const FRAME = {
   signin: { layer: 'person', check: 'sign-in', product: 'PingFederate sign-in reply' },
   exchange: { layer: 'agent', check: 'exchange', product: 'PingFederate token endpoint reply' },
+  'actor-grant': { layer: 'agent', check: 'actor-grant', product: 'PingFederate token endpoint reply' },
   door: { layer: 'gateway', check: 'door', product: 'Privilege door reply' },
   whoami: { layer: 'resource', check: 'backend-report', product: 'backend reply through the gateway' },
   refused: { layer: 'gateway', check: 'control', product: 'Privilege door reply' },
@@ -126,6 +138,8 @@ export function observeRealRun({ run }) {
     let message = `${f.title}: ${said}. ${REPLY}`;
     // A completed sign-in is an issuance, not a decision.
     if (f.id === 'signin' && f.state === 'ok') { outcome = 'info'; message = `${f.title}: ${said}. An issuance, not a decision. ${REPLY}`; }
+    if (f.id === 'actor-grant' && f.state === 'ok') { outcome = 'info'; message = `${f.title}: ${said}. A client-credentials issuance, not a decision. ${REPLY}`; }
+    if (f.id === 'actor-grant' && f.state === 'error') { outcome = 'info'; message = `The actor's client-credentials issuance failed, so the gateway was not called. ${said}. ${REPLY}`; }
     // PingFederate's exchange: refused only for its refusal codes; any other failure is a configuration, request or transport problem.
     if (f.id === 'exchange' && f.state === 'error') {
       const code = /^[a-z_]{1,40}$/.test(f.response?.error ?? '') ? f.response.error : null;

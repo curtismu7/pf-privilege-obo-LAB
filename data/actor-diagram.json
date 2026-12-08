@@ -1,0 +1,52 @@
+{
+ "schema": "diagram-studio/1",
+ "id": "pf-privilege-obo-two-token",
+ "title": "Two-token gateway OBO: subject plus explicit actor",
+ "lede": "A separate simulated gateway-OBO model: actor issuance through PingFederate, then tools/list with Authorization and X-Actor-Token, the gateway's exchange, and whoami when accepted. This is not the Pass Agent Token flow with NHI, grants and Cedar checks.",
+ "groups": {
+  "user": { "label": "Agent", "color": "grey" },
+  "pf": { "label": "PingFederate", "color": "grey" },
+  "gw": { "label": "Privilege gateway", "color": "grey" },
+  "backend": { "label": "Backend", "color": "grey" }
+ },
+ "nodes": [
+  {
+   "id": "agent",
+   "group": "user",
+   "label": "Agent with subject token",
+   "sub": ["sub = user", "agent exchange carries no actor_token"],
+   "x": 0,
+   "y": 120
+  },
+  {
+   "id": "issuer",
+   "group": "pf",
+   "label": "Actor issuance",
+   "sub": ["same PingFederate client", "client_credentials · scope mcp"],
+   "x": 380,
+   "y": 120
+  },
+  {
+   "id": "gateway",
+   "group": "gw",
+   "label": "Gateway exchange",
+   "sub": ["X-Actor-Token becomes actor_token", "PingFederate validates the actor"],
+   "x": 760,
+   "y": 120
+  },
+  {
+   "id": "backend",
+   "group": "backend",
+   "label": "Backend whoami",
+   "sub": ["subject = user", "current actor, agent nested"],
+   "x": 1140,
+   "y": 120
+  }
+ ],
+ "edges": [
+  { "source": "agent", "target": "issuer", "label": "Issue explicit actor token only when the selected outcome has two tokens" },
+  { "source": "issuer", "target": "gateway", "label": "tools/list: subject in Authorization; actor in X-Actor-Token when sent" },
+  { "source": "gateway", "target": "backend", "label": "After PingFederate's exchange, whoami if tools/list was accepted; refusal stops here" }
+ ],
+ "steps": []
+}

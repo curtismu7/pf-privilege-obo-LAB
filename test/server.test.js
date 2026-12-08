@@ -28,8 +28,11 @@ async function withServer(fn) {
     return { status: res.status, body: await res.json() };
   };
   try {
+    await j("/api/reset", {});
     await fn(j, base);
   } finally {
+    await j("/api/mode", { source: "mock" });
+    await j("/api/reset", {});
     await stop(srv);
   }
 }
@@ -152,6 +155,60 @@ test("autonomous shape (sub=agent, no act) is refused by the act.sub required cl
   });
 });
 
+test("two-token Mock scenarios: one token, an explicit client-credentials actor, and the garbage actor refusal", async () => {
+  await withServer(async (j) => {
+    const catalog = await j("/api/catalog", null, "GET");
+    assert.deepEqual(catalog.body.scenarios.filter((s) => s.group === "Two tokens (actor)").map((s) => s.id), ["actor-one-token", "actor-two-tokens", "actor-garbage-actor"]);
+    const one = await j("/api/run", { scenario: "actor-one-token" });
+    const two = await j("/api/run", { scenario: "actor-two-tokens" });
+    const bad = await j("/api/run", { scenario: "actor-garbage-actor" });
+    assert.equal(one.body.http, 200);
+    assert.equal(two.body.http, 200);
+    assert.equal(bad.body.http, 502);
+    assert.equal(bad.body.ok, false);
+    assert.deepEqual(one.body.backend.actor, { sub: "privilege-gw-obo", act: { sub: "agent-client-example" } });
+    assert.deepEqual(two.body.backend.actor, { sub: "agent-client-example", act: { sub: "agent-client-example" } });
+    assert.equal(bad.body.backend, null);
+    assert.equal(bad.body.trace.response.body, "backend token exchange failed\n");
+    assert.equal(Buffer.byteLength(bad.body.trace.response.body), 30);
+    assert.equal(bad.body.trace.response.headers["content-length"], "30");
+    assert.equal(bad.body.trace.response.headers["content-type"], "text/plain; charset=utf-8");
+    assert.match(bad.body.hops.at(-1).reason, /^Gateway HTTP 502 backend token exchange failed:/);
+    assert.equal(one.body.headers["X-Actor-Token"], undefined);
+    assert.equal(two.body.headers["X-Actor-Token"], "Bearer <mock actor token>");
+    assert.equal(two.body.headers["X-Actor-Token-Type"], "urn:ietf:params:oauth:token-type:access_token");
+    assert.equal(bad.body.headers["X-Actor-Token"], "Bearer <mock garbage actor token>");
+    assert.equal(two.body.actorToken.claims.sub, "agent-client-example");
+    assert.equal(two.body.actorToken.claims.client_id, "agent-client-example");
+    assert.equal(two.body.actorToken.claims.scope, "mcp");
+    assert.equal(two.body.actorToken.hash.length, 8);
+    assert.equal(two.body.actorToken.raw, undefined);
+    assert.equal(bad.body.hops.at(-1).stage, "actor-exchange");
+    assert.match(bad.body.hops.at(-1).reason, /PingFederate exchange .* refused bad signature/);
+    assert.equal(bad.body.hops.some((h) => h.stage === "backend"), false);
+    assert.equal(two.body.trace.source, "mock");
+    assert.equal(two.body.trace.request.headers["X-Actor-Token-Type"], "urn:ietf:params:oauth:token-type:access_token");
+    assert.equal(two.body.trace.decisions.every((d) => d.basis === "checked"), true);
+    assert.equal(one.body.trace.request.headers["X-Actor-Token"], undefined, "one token must not invent an actor header in its trace");
+    assert.equal(one.body.trace.request.headers["X-Actor-Token-Type"], undefined);
+    assert.equal(bad.body.actorToken.raw, undefined);
+    assert.equal(bad.body.actorToken.hash.length, 8);
+    assert.ok(!bad.body.actorToken.claims, "a malformed actor has no claims, and is not a valid credential rejected by its scenario name");
+    assert.match(bad.body.trace.request.headers["X-Actor-Token"], /^Bearer <token, 19 characters, kept on the server>$/);
+    assert.ok(!JSON.stringify(two.body).includes("actor.token.raw"));
+    for (const id of ["actor-one-token", "actor-two-tokens", "actor-garbage-actor"]) {
+      const run = (await j("/api/run", { scenario: id })).body;
+      const record = (await j(`/api/run-observability?runId=${run.id}`, null, "GET")).body;
+      assert.equal(record.source, "mock");
+      const exchangeRows = record.rows.filter((r) => r.layer === "gateway" && /PingFederate/.test(r.message) && /actor token|actor_token/.test(r.message));
+      assert.equal(exchangeRows.length, 1, JSON.stringify(record.rows));
+      assert.equal(exchangeRows[0].outcome, id === "actor-garbage-actor" ? "refused" : "allowed");
+      assert.ok(record.rows.filter((r) => r.origin !== "not-logged").every((r) => r.origin === "simulated"));
+      assert.ok(!/logged/.test(record.rows.map((r) => r.origin).filter((o) => o !== "not-logged").join(",")));
+    }
+  });
+});
+
 test("run records never contain a raw token", async () => {
   await withServer(async (j) => {
     for (const s of ["happy-read", "garbage", "cedar-block"]) {
@@ -189,7 +246,7 @@ test("catalog serves steps, scenarios and issues", async () => {
     const body = await res.json();
     assert.equal(body.steps.length, 7);
     assert.ok(body.opening && body.opening.headline && /MCP tool/.test(body.opening.headline));
-    assert.equal(body.scenarios.length, 9);
+    assert.equal(body.scenarios.length, 12);
     assert.ok(body.issues.length >= 10);
     assert.ok(body.does.length >= 5);
     assert.ok(body.cant.length >= 4);

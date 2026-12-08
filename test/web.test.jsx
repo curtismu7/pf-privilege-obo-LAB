@@ -130,6 +130,68 @@ describe("App", () => {
     await waitFor(() => expect(screen.getByTestId("token-claims").textContent).toBe("subu"));
   });
 
+  it("runs each Two tokens (actor) outcome and displays the actor chain or the 502 boundary", async () => {
+    const expected = [
+      ["One token", { sub: "privilege-gw-obo", act: { sub: "agent-client-example" } }],
+      ["Two tokens", { sub: "agent-client-example", act: { sub: "agent-client-example" } }],
+      ["Garbage actor", null],
+    ];
+    const calls = mockFetch({
+      "GET /api/catalog": () => res({
+        steps: [], issues: [], does: [], cant: [],
+        scenarios: ["actor-one-token", "actor-two-tokens", "actor-garbage-actor"].map((id, i) => ({ id, label: `Two tokens (actor): ${expected[i][0]}`, group: "Two tokens (actor)", tool: "whoami", scope: "mcp whoami:read", expect: i === 2 ? "refuse-actor" : "allow" })),
+      }),
+      "POST /api/exchange": () => res({ token: "unused.mock.subject" }),
+      "POST /api/run": () => {
+        const call = calls.at(-1);
+        const id = JSON.parse(call.opts.body).scenario;
+        const i = expected.findIndex((e) => `actor-${e[0].toLowerCase().replaceAll(" ", "-")}` === id);
+        const backend = expected[i][1];
+        return res({
+          id, actorScenario: true, ok: i !== 2, http: i === 2 ? 502 : 200,
+          hops: [{ stage: "actor-exchange", ok: i !== 2, reason: i === 2 ? "PingFederate refuses the actor; the backend is not called" : "The gateway's exchange completed" }],
+          headers: { Authorization: "Bearer <mock subject token>", ...(i ? { "X-Actor-Token": "Bearer <mock actor token>" } : {}) },
+          token: { claims: { sub: "user" }, hash: "aaaa1111" },
+          actorToken: i === 1 ? { claims: { sub: "agent-client-example" }, hash: "bbbb2222" } : null,
+          backend, trace: null,
+        });
+      },
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Two tokens (actor)" }));
+    expect(screen.queryByText(/undefined/)).toBeNull();
+    expect(screen.getByTestId("scenario-picker").textContent).toMatch(/tool whoami/);
+    expect(screen.getByTestId("scenario-picker").textContent).toMatch(/allow/);
+    expect(screen.getByTestId("flow-sim").querySelector("h2").textContent).toMatch(/Two-token gateway OBO/);
+    expect(screen.getByTestId("flow-sim").textContent).toMatch(/Actor issuance/);
+    expect(screen.getByTestId("flow-sim").textContent).not.toMatch(/Simulated chain this lab walks/);
+    expect(screen.getByRole("combobox", { name: "Tool:" })).toBeTruthy();
+    for (const [label, actor] of expected) {
+      fireEvent.change(screen.getByTestId("actor-outcome-select"), { target: { value: ["actor-one-token", "actor-two-tokens", "actor-garbage-actor"][expected.findIndex((e) => e[0] === label)] } });
+      expect(screen.getByTestId("scenario-picker").textContent).toMatch(label === "Garbage actor" ? /Expected: refuse-actor/ : /Expected: allow/);
+      fireEvent.click(screen.getByRole("button", { name: "Simulate" }));
+      expect(screen.queryByTestId("actor-evidence")).toBeNull();
+      await waitFor(() => expect(screen.getByTestId("actor-evidence")).toBeTruthy(), { timeout: 8000 });
+      expect(JSON.parse(calls.filter((c) => c.path === "/api/run").at(-1).opts.body).scenario).toBe(`actor-${label.toLowerCase().replaceAll(" ", "-")}`);
+      expect(screen.getByTestId("actor-evidence").textContent).toMatch(/PingFederate—not the gateway—validates the actor/);
+      expect(screen.getByTestId("actor-evidence").textContent).toMatch(/No may-act rule/);
+      if (actor) expect(screen.getByTestId("actor-backend").textContent).toContain(actor.sub);
+      else {
+        expect(screen.getByTestId("run-result").textContent).toMatch(/HTTP 502/);
+        expect(screen.queryByTestId("actor-backend")).toBeNull();
+      }
+      if (label === "Garbage actor") {
+        const runCount = calls.filter((c) => c.path === "/api/run").length;
+        fireEvent.click(screen.getByRole("button", { name: "Two tokens (actor)", exact: true }));
+        expect(screen.getByTestId("scenario-picker").textContent.replace(/\s+/g, " ")).toContain("Expected: allow ");
+        expect(screen.getByTestId("actor-outcome-select").value).toBe("actor-two-tokens");
+        fireEvent.click(screen.getByRole("button", { name: "Simulate" }));
+        await waitFor(() => expect(calls.filter((c) => c.path === "/api/run").length).toBe(runCount + 1), { timeout: 8000 });
+        expect(JSON.parse(calls.filter((c) => c.path === "/api/run").at(-1).opts.body).scenario).toBe("actor-two-tokens");
+      }
+    }
+  }, 15000);
+
   it("shows the mode toggle in the header (the shared TopMenu's mode select)", async () => {
     mockFetch();
     render(<App />);

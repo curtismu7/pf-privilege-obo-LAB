@@ -9,7 +9,7 @@ import { stop, startVerified } from "./test-helpers.js";
 import { buildServer } from "../server/src/index.js";
 import { assertRunObservability, classify, layerMatchers } from "../server/src/runObservability.js";
 import { checkPin } from "../scripts/run-observability-checkPin.mjs";
-import { lineValue, observeRealRun, buildRunRecord, createRunLog } from "../server/src/runLog.js";
+import { lineValue, observeRealRun, observeMockRun, buildRunRecord, createRunLog } from "../server/src/runLog.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -194,6 +194,28 @@ test("Mock autonomous run: there is no person, so no sign-in row and no actor to
     assert.ok(!lines.some((l) => /check=exchange/.test(l)), "the autonomous line does not read as an exchange");
     assert.ok(lines.some((l) => /layer=agent check=client-credentials/.test(l)));
   });
+});
+
+test("Mock two-token run: the explicit actor and its nested agent are separate simulated issuances, not duplicated backend checks", async () => {
+  const run = {
+    actorScenario: true, actorToken: { claims: { sub: "agent-client-example" } }, http: 200,
+    hops: [
+      { stage: "actor-grant", ok: true, info: true, reason: "Simulated actor issuance" },
+      { stage: "actor-exchange", ok: true, reason: "Simulated: PingFederate validated the actor token" },
+      { stage: "backend", ok: true, reason: "Simulated backend whoami" },
+    ],
+    backend: { actor: { sub: "agent-client-example", act: { sub: "agent-client-example" } } },
+  };
+  const events = observeMockRun({ run, who: { sub: "priya.nair", actor: "agent-client-example", actState: "object" } });
+  assert.deepEqual(events.map((e) => [e.layer, e.check, e.outcome]), [
+    ["person", "sign-in", "info"], ["agent", "exchange", "allowed"], ["agent", "actor-grant", "info"], ["gateway", "actor-exchange", "allowed"], ["resource", "backend", "allowed"],
+  ]);
+  const stored = createRunLog({ write: () => {} }).recordRun({ source: "mock", runId: "actor-obs", events });
+  const rec = await buildRunRecord({ run: stored, readers: [] });
+  assert.deepEqual(assertRunObservability(rec), []);
+  assert.equal(rowsOf(rec, "agent").filter((r) => r.outcome === "info").length, 1);
+  assert.equal(rowsOf(rec, "resource").length, 1);
+  assert.equal(rowsOf(rec, "person").length, 1); // simulated, not not-logged: this run includes the sign-in
 });
 
 test("Mock Cedar pass is worded as 'no policy refused', not 'a policy passed it'", async () => {
