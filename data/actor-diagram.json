@@ -2,7 +2,7 @@
  "schema": "diagram-studio/1",
  "id": "pf-privilege-obo-two-token",
  "title": "Two-token gateway OBO: subject plus explicit actor",
- "lede": "A separate simulated gateway-OBO model: actor issuance through PingFederate, then tools/list with Authorization and X-Actor-Token, the gateway's exchange, and whoami when accepted. This is not the Pass Agent Token, NHI/grant/Cedar chain.",
+ "lede": "A separate simulated gateway-OBO model: actor issuance through PingFederate, then tools/list with Authorization and X-Actor-Token, the gateway's exchange, and whoami when accepted. This is not the Pass Agent Token flow with NHI, grants and Cedar checks.",
  "groups": {
   "user": { "label": "Agent", "color": "grey" },
   "pf": { "label": "PingFederate", "color": "grey" },
