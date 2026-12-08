@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import FloatingDialog from "./floating-dialog/FloatingDialog";
 import Json from "./components/JsonPane.jsx";
 import { useApi, postJson } from "./api.js";
@@ -78,26 +78,45 @@ export default function RealObo({ onRan }) {
   const [run, setRun] = useState(null);
   const [error, setError] = useState(null);
   const [open, setOpen] = useState(null);
+  const runGeneration = useRef(0);
+
+  useEffect(() => {
+    const reset = () => {
+      // The server discards an old Real run at Reset. Its already-running HTTP
+      // response must not restore frames or replace the cleared run-record target.
+      runGeneration.current += 1;
+      setRun(null);
+      setError(null);
+      setOpen(null);
+      setBusy(false);
+    };
+    window.addEventListener("pfo:reset", reset);
+    return () => window.removeEventListener("pfo:reset", reset);
+  }, []);
 
   const cfg = view.data;
   const available = (id) => Boolean(cfg?.shapes?.[id]);
   // The default is the first shape that is configured, so a lab with only the gateway door starts on it.
   const shape = picked ?? (available("agent") ? "agent" : available("gateway") ? "gateway" : available("actor") ? "actor" : "agent");
-  const choose = (id) => { setPicked(id); setRun(null); setError(null); setOpen(null); };
+  const choose = (id) => { runGeneration.current += 1; setPicked(id); setRun(null); setError(null); setOpen(null); setBusy(false); };
 
   const start = async () => {
+    const generationAtStart = runGeneration.current;
+    const stale = () => runGeneration.current !== generationAtStart;
     setBusy(true); setError(null); setOpen(null);
     // The page announces runs so the Story bar can say whose turn it is (ok is false only when the request itself failed; the refusal frame is an expected run).
     window.dispatchEvent(new CustomEvent("pfo:run-start"));
     try {
       const r = await postJson("/api/real/obo/run", { shape, refusal });
+      if (stale()) return;
       if (r.status === 200) { setRun(r.body); setError(null); onRan?.(r.body?.id); }
       else { setRun(null); setError(r.body?.error || `HTTP ${r.status}`); onRan?.(null); }
       window.dispatchEvent(new CustomEvent("pfo:run-end", { detail: { ok: r.status === 200 } }));
     } catch (err) {
+      if (stale()) return;
       setRun(null); setError(`Could not reach the lab: ${String(err?.message || err).slice(0, 120)}`); onRan?.(null);
       window.dispatchEvent(new CustomEvent("pfo:run-end", { detail: { ok: false } }));
-    } finally { setBusy(false); }
+    } finally { if (!stale()) setBusy(false); }
   };
   const stoppedEarly = run?.frames?.some((f) => f.state === "skipped");
 

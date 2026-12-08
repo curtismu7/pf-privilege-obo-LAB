@@ -31,6 +31,16 @@ backend when reached, with no fabricated Pass Agent Token checks. Unreached orig
 The Issues panel is the customer story: what Privilege does here, what it can't (yet), and every
 trap that cost us time — with the fix for each.
 
+## Agent + Evidence
+
+The landing tab pairs a deterministic agent with the shared Evidence views: **Sequence**, **Movie reel**, **Topology**, **Tokens** and **Flow**. **Sequence** opens first and **Run record** starts off. **All prompts** is the one chooser for every Mock scenario and, in Real mode, every `Real:` flow. There is no model and no new credential or setting.
+
+At this pinned kit version, choosing a prompt runs it immediately; it does not first fill the composer. Exact prompt text pasted into the composer works too; other text asks for a listed choice and runs nothing. This interim behavior ends when the lab later re-vendors the upstream prompt-picker change.
+
+Evidence projects the existing run results without adding checks. Mock includes its skipped checks, explicitly marked not-run, and never invents issuer operations for the made-up-bearer or two-token actor controls. Real derives hops only from the returned frames, redacts its tokens in Evidence, and marks skipped frames as not reached with no check claimed. The original raw-token numbered-frame inspector stays on **Raw Real frames**; **Teaching + logs** retains the opening lesson, Steps, simulated run, trace and observability, with the talk track in the header. Reset clears the conversation and evidence from every tab; a completed Mock result, including a refusal, rebuilds on reload without a new prompt. Real is never replayed.
+
+The `agent-run`, `evidence`, `diagram-kit`, `top-menu`, `error-boundary` and `hop-detail` files are vendored byte for byte from AI-DEMO-Standalone `1f25513c1e10b7a0c77e18b902f423e9376ff082`. `npm run test:pins` verifies them against that immutable commit. Re-vendor agent-run after upstream #1166 and evidence after #1168, rather than copying either draft branch.
+
 ## Run
 
 ```bash
@@ -54,7 +64,7 @@ Mock / Real toggle in the header.
 - **Mock** (default): the simulated chain above. Everything runs in-process against `.example` hosts; nothing leaves the
   machine. Mock tokens are labelled (`mock: true`).
 - **Real**: one live on-behalf-of run against your own tenant, shown as numbered frames (open one for what was sent,
-  what came back, the decoded token and the spec notes). It is available only when this lab's own `.env` is filled in
+  what came back, the decoded token and the spec notes on **Teaching + logs**). It is available only when this lab's own `.env` is filled in
   (copy `.env.example`); otherwise Real is disabled with a reason and `POST /api/mode {"source":"real"}` answers 409.
   - **Agent-side (Pass Agent Token):** sign in as a person (PingFederate pi.flow), the agent makes the RFC 8693 exchange,
     the token goes to the Privilege door, which lists tools. Optionally a made-up token is refused.
@@ -71,7 +81,7 @@ Mock / Real toggle in the header.
 
 ## What each layer logged for this run (rule 27)
 
-Under the run the page shows `RunObservability`, the family's shared panel (vendored byte for byte from AI-DEMO-Standalone `shared/run-observability`:
+On **Teaching + logs**, under the run the page shows `RunObservability`, the family's shared panel (vendored byte for byte from AI-DEMO-Standalone `shared/run-observability`:
 `web/src/run-observability/`, the core `server/src/runObservability.js`, the log readers `server/src/runObservabilityReaders.js` and
 `scripts/run-observability-checkPin.mjs`, pinned by `run-observability.sha256`; `test/run-observability.test.js` calls `checkPin`). It lists, for the
 latest run in the current mode, what each of six layers (person, agent, Authorize, Privilege, agent gateway, resource server) left behind, in time

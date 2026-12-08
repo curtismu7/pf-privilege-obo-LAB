@@ -64,10 +64,18 @@ function mockFetch(overrides = {}) {
 beforeEach(() => setJsonView("raw"));
 afterEach(() => cleanup());
 
+// These are the original teaching-surface contracts. The default landing is
+// covered by agent-evidence-web.test.jsx; open its sibling tab explicitly here.
+function renderTeachingApp() {
+  const result = render(<App />);
+  fireEvent.click(result.getByTestId("tab-teaching"));
+  return result;
+}
+
 describe("App", () => {
   it("opens on the MOCK modal (fully simulated, nothing leaves the machine, mirrors what was measured); the old banner is gone; scenario picker and issues render", async () => {
     mockFetch();
-    render(<App />);
+    renderTeachingApp();
     await waitFor(() => expect(screen.getByTestId("mode-modal")).toBeTruthy());
     expect(screen.getByTestId("mode-modal").getAttribute("data-mode")).toBe("mock");
     expect(screen.getByTestId("mode-modal").textContent).toMatch(/MOCK/);
@@ -77,10 +85,11 @@ describe("App", () => {
     expect(screen.queryByTestId("sim-banner")).toBeNull();
     expect(document.querySelector("main .sim-banner")).toBeNull();
     fireEvent.click(screen.getByTestId("mode-modal-ok"));
+    fireEvent.click(screen.getByTestId("agent-issues").querySelector("summary"));
     expect(screen.queryByTestId("mode-modal")).toBeNull();
     await waitFor(() => expect(screen.getByRole("button", { name: "Happy" })).toBeTruthy());
-    await waitFor(() => expect(screen.getByText("What Privilege does here")).toBeTruthy());
-    expect(screen.getByText("What Privilege does here")).toBeTruthy();
+    await waitFor(() => expect(document.querySelector("#teaching-main").textContent).toContain("What Privilege does here"));
+    expect(document.querySelector("#teaching-main").textContent).toContain("What Privilege does here");
   });
 
   it("Mock explains that the older gateway check is Real-only instead of posting its expected 409", async () => {
@@ -88,7 +97,7 @@ describe("App", () => {
       "GET /api/info": () => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ source: "mock", realAvailable: true, gatewayCheckAvailable: false }) }),
       "POST /api/gateway-check": () => { throw new Error("Mock must not call the Real-only gateway check"); }
     });
-    render(<App />);
+    renderTeachingApp();
     const note = await screen.findByText("This gateway check is Real-only and is not configured. Mock keeps working without it.");
     expect(note.getAttribute("role")).not.toBe("alert");
     expect(screen.queryByText("the lab answered 409")).toBeNull();
@@ -100,7 +109,7 @@ describe("App", () => {
       "GET /api/info": () => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ source: "mock", realAvailable: true, realReason: "stubbed configured check", gatewayCheckAvailable: true }) }),
       "POST /api/gateway-check": () => Promise.resolve({ ok: false, status: 409, json: () => Promise.resolve({ message: "stubbed refusal; no live call" }) })
     });
-    render(<App />);
+    renderTeachingApp();
     expect(await screen.findByText("stubbed refusal; no live call")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Run the gateway check" })).toBeTruthy();
     expect(calls.some((c) => c.path === "/api/gateway-check")).toBe(true);
@@ -111,33 +120,33 @@ describe("App", () => {
     const { unmount } = render(<App />);
     fireEvent.click(await screen.findByTestId("mode-modal-ok"));
     unmount();
-    render(<App />);
+    renderTeachingApp();
     await waitFor(() => expect(screen.getByTestId("scenario-picker")).toBeTruthy());
     expect(screen.queryByTestId("mode-modal")).toBeNull();
   });
 
   it("Real option is disabled with a reason when unconfigured (the shared TopMenu's mode select)", async () => {
     mockFetch();
-    render(<App />);
-    const select = await waitFor(() => screen.getByTestId("mode-select"));
+    renderTeachingApp();
+    await waitFor(() => screen.getByTestId("mode-seg"));
     const realOpt = screen.getByTestId("mode-real");
-    expect(realOpt.disabled).toBe(true);
-    expect(realOpt.title || select.title).toMatch(/no real/i);
+    expect(realOpt.getAttribute("aria-disabled")).toBe("true");
+    expect(realOpt.title || screen.getByTestId("mode-seg").title).toMatch(/no real/i);
   });
 
   it("theme picker sets and clears data-theme", async () => {
     mockFetch();
-    render(<App />);
-    const select = await waitFor(() => screen.getByTestId("theme-select"));
-    fireEvent.change(select, { target: { value: "dark" } });
+    renderTeachingApp();
+    fireEvent.click(await screen.findByTestId("view-menu"));
+    fireEvent.click(await screen.findByTestId("view-theme-dark"));
     expect(document.documentElement.dataset.theme).toBe("dark");
-    fireEvent.change(select, { target: { value: "auto" } });
+    fireEvent.click(await screen.findByTestId("view-theme-auto"));
     expect(document.documentElement.dataset.theme).toBeUndefined();
   });
 
   it("selecting a scenario runs the flow and shows the refusal", async () => {
     mockFetch();
-    render(<App />);
+    renderTeachingApp();
     await waitFor(() => expect(screen.getByRole("button", { name: "Cedar" })).toBeTruthy());
     fireEvent.click(screen.getByRole("button", { name: "Cedar" }));
     await waitFor(() => expect(screen.getByTestId("run-result")).toBeTruthy(), { timeout: 8000 });
@@ -180,7 +189,7 @@ describe("App", () => {
         });
       },
     });
-    render(<App />);
+    renderTeachingApp();
     fireEvent.click(await screen.findByRole("button", { name: "Two tokens (actor)" }));
     expect(screen.queryByText(/undefined/)).toBeNull();
     expect(screen.getByTestId("scenario-picker").textContent).toMatch(/tool whoami/);
@@ -217,8 +226,8 @@ describe("App", () => {
 
   it("shows the mode toggle in the header (the shared TopMenu's mode select)", async () => {
     mockFetch();
-    render(<App />);
-    await waitFor(() => expect(screen.getByTestId("mode-select")).toBeTruthy());
+    renderTeachingApp();
+    await waitFor(() => expect(screen.getByTestId("mode-seg")).toBeTruthy());
   });
 
   it("names the subject in the header and the page title: on-behalf-of (OBO) in PingOne Privilege", async () => {
@@ -229,7 +238,7 @@ describe("App", () => {
     // exactly the name (the decorative mark aside), not text that merely contains it
     expect(container.querySelector(".shell-brand").textContent.replace("\u25c6", "").trim()).toBe(NAME);
     // the browser tab says the same, so the two hand-edited strings cannot drift apart
-    expect(readFileSync(resolve(process.cwd(), "web/index.html"), "utf8")).toMatch(new RegExp(`<title>${NAME.replace(/[()]/g, "\\$&")}</title>`));
+    expect(readFileSync(resolve(process.cwd(), "index.html"), "utf8")).toMatch(new RegExp(`<title>${NAME.replace(/[()]/g, "\\$&")}</title>`));
   });
 });
 
@@ -300,7 +309,7 @@ describe("App: what each layer logged for this run", () => {
   it("shows the empty state before a run, then reads the record after a scenario run (the Mock record, labelled Mock)", async () => {
     let record = null;
     const calls = mockFetch({ "GET /api/run-observability": () => (record ? res(record) : Promise.resolve({ ok: true, status: 204, json: () => Promise.reject(new Error("no body")) })) });
-    render(<App />);
+    renderTeachingApp();
     await waitFor(() => expect(screen.getByTestId("ro-empty")).toBeTruthy());
     expect(screen.queryByTestId("ro-reread")).toBeNull(); // the Re-read control is a Real-mode control
     record = mockRecord;
@@ -313,7 +322,7 @@ describe("App: what each layer logged for this run", () => {
 
   it("a record that is for the other mode is never shown under the wrong label (the page drops it; the panel would refuse it too)", async () => {
     const calls = mockFetch({ "GET /api/run-observability": () => res(realRecord) });
-    render(<App />);
+    renderTeachingApp();
     await waitFor(() => expect(calls.some((c) => c.path.startsWith("/api/run-observability"))).toBe(true));
     await waitFor(() => expect(screen.getByTestId("ro-empty")).toBeTruthy());
     expect(screen.queryByTestId("ro-table")).toBeNull();
@@ -322,7 +331,7 @@ describe("App: what each layer logged for this run", () => {
 
   it("a failed read is an alert with the server's reason, never an empty table", async () => {
     mockFetch({ "GET /api/run-observability": () => res({ error: "bad_window", message: "endedAt is before startedAt" }, 400) });
-    render(<App />);
+    renderTeachingApp();
     await waitFor(() => expect(screen.getByRole("alert").textContent).toMatch(/endedAt is before startedAt/));
   });
 
@@ -332,7 +341,7 @@ describe("App: what each layer logged for this run", () => {
       "GET /api/real/obo": () => res({ configured: true, user: "someone", shapes: { agent: true, gateway: true } }),
       "GET /api/run-observability": () => res(realRecord),
     });
-    render(<App />);
+    renderTeachingApp();
     await waitFor(() => expect(screen.getByTestId("ro-reread")).toBeTruthy());
     expect(screen.getByTestId("ro-read-note").textContent).toMatch(/ships lines with a delay/);
     await waitFor(() => expect(screen.getByTestId("ro-table")).toBeTruthy());
@@ -353,7 +362,7 @@ describe("App: the record is for the run just made (review fixes)", () => {
         return last.endsWith("runId=r1") ? res({ ...mockRecord, runId: "r1" }) : noRecord();
       },
     });
-    render(<App />);
+    renderTeachingApp();
     await waitFor(() => expect(screen.getByRole("button", { name: "Happy" })).toBeTruthy());
     fireEvent.click(screen.getByRole("button", { name: "Happy" }));
     await waitFor(() => expect(screen.getByTestId("ro-table")).toBeTruthy(), { timeout: 8000 });
@@ -373,7 +382,7 @@ describe("App: the record is for the run just made (review fixes)", () => {
   it("an answer that is not a run record (valid JSON that is not an object, an object with no rows, an error with no reason) is an alert, never the 'no run yet' empty state", async () => {
     for (const [status, body, expected] of [[200, [1, 2], /not a run record/], [200, "text", /not a run record/], [200, null, /not a run record/], [200, { runId: "x" }, /not a run record/], [500, { error: "boom" }, /HTTP 500|boom/], [502, ["x"], /HTTP 502/]]) {
       mockFetch({ "GET /api/run-observability": () => res(body, status) });
-      render(<App />);
+      renderTeachingApp();
       await waitFor(() => expect(screen.getByRole("alert").textContent).toMatch(expected), { timeout: 4000 });
       expect(screen.queryByTestId("ro-empty")).toBeNull();
       cleanup();
@@ -388,7 +397,8 @@ describe("App: the record is for the run just made (review fixes)", () => {
       "POST /api/real/obo/run": () => posts.shift()(),
       "GET /api/run-observability": () => (calls.at(-1).path.endsWith("runId=run-real-1") ? res(realRecord) : noRecord()),
     });
-    render(<App />);
+    renderTeachingApp();
+    fireEvent.click(screen.getByTestId("tab-real-frames"));
     await waitFor(() => expect(screen.getByTestId("real-obo-run")).toBeTruthy());
     fireEvent.click(screen.getByTestId("real-obo-run"));
     await waitFor(() => expect(screen.getByTestId("ro-table")).toBeTruthy());
@@ -405,13 +415,13 @@ describe("App: a mode switch refused while a Real run is in progress, and the de
   it("shows the server's reason, keeps the mode, and clears it after a switch that works", async () => {
     let answer = () => res({ error: "run_in_progress", message: "A Real run is still in progress: wait for it to finish before switching mode." }, 409);
     mockFetch({ "GET /api/info": () => res({ source: "mock", realAvailable: true }), "POST /api/mode": () => answer() });
-    render(<App />);
-    await waitFor(() => expect(screen.getByLabelText("Mock or Real")).toBeTruthy());
-    fireEvent.change(screen.getByLabelText("Mock or Real"), { target: { value: "real" } });
+    renderTeachingApp();
+    await waitFor(() => expect(screen.getByTestId("mode-real")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("mode-real"));
     await waitFor(() => expect(screen.getByTestId("mode-error").textContent).toMatch(/Real run is still in progress/));
-    expect(screen.getByLabelText("Mock or Real").value).toBe("mock");
+    expect(screen.getByTestId("mode-mock").getAttribute("aria-pressed")).toBe("true");
     answer = () => res({ source: "real" });
-    fireEvent.change(screen.getByLabelText("Mock or Real"), { target: { value: "real" } });
+    fireEvent.click(screen.getByTestId("mode-real"));
     await waitFor(() => expect(screen.queryByTestId("mode-error")).toBeNull());
   });
 
@@ -421,7 +431,7 @@ describe("App: a mode switch refused while a Real run is in progress, and the de
       "GET /api/real/obo": () => res({ configured: true, user: "someone", shapes: { agent: true, gateway: true } }),
       "GET /api/run-observability": () => res(realRecord),
     });
-    render(<App />);
+    renderTeachingApp();
     await waitFor(() => expect(screen.getByTestId("ro-table")).toBeTruthy());
     expect(calls.some((c) => c.path === "/api/run-observability")).toBe(true);
     expect(calls.some((c) => c.path.includes("fresh=1"))).toBe(false);

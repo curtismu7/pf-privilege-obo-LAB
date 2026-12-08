@@ -1,5 +1,5 @@
-import { describe, it, expect, beforeAll, afterEach } from "vitest";
-import { render, screen, fireEvent, waitFor, cleanup, within } from "@testing-library/react";
+import { describe, it, expect, beforeAll, afterEach, vi } from "vitest";
+import { render, screen, fireEvent, waitFor, cleanup, within, act } from "@testing-library/react";
 import React from "react";
 import App from "../web/src/App.jsx";
 import RealObo from "../web/src/RealObo.jsx";
@@ -158,6 +158,30 @@ describe("Real OBO page: state handling", () => {
     expect(screen.queryByTestId("real-obo-frames")).toBeNull();
   });
 
+  it("reset invalidates a late response without restoring frames or the observability target", async () => {
+    let respond;
+    const onRan = vi.fn();
+    mockFetch();
+    const ok = global.fetch;
+    global.fetch = (path, opts) => path === "/api/real/obo/run"
+      ? new Promise((resolve) => { respond = () => resolve({ ok: true, status: 200, json: () => Promise.resolve(RUN) }); })
+      : ok(path, opts);
+    const ended = vi.fn();
+    window.addEventListener("pfo:run-end", ended);
+    render(<RealObo onRan={onRan} />);
+    await waitFor(() => expect(screen.getByTestId("real-obo-run")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("real-obo-run"));
+    await waitFor(() => expect(screen.getByTestId("real-obo-run").disabled).toBe(true));
+    fireEvent(window, new CustomEvent("pfo:reset"));
+    await waitFor(() => expect(screen.getByTestId("real-obo-run").disabled).toBe(false));
+    await act(async () => { respond(); });
+    expect(screen.queryByTestId("real-obo-frames")).toBeNull();
+    expect(screen.queryByTestId("real-obo-error")).toBeNull();
+    expect(onRan).not.toHaveBeenCalled();
+    expect(ended).not.toHaveBeenCalled();
+    window.removeEventListener("pfo:run-end", ended);
+  });
+
   it("a request that cannot reach the lab shows an error and the button works again", async () => {
     mockFetch();
     const ok = global.fetch;
@@ -188,9 +212,10 @@ describe("Real OBO page: state handling", () => {
 });
 
 describe("Real mode in the app", () => {
-  it("shows the real run instead of the mock scenarios and says it is live", async () => {
+  it("keeps the raw-token Real inspector on its retained tab and says it is live", async () => {
     mockFetch({ source: "real" });
     render(<App />);
+    fireEvent.click(await screen.findByTestId("tab-real-frames"));
     await waitFor(() => expect(screen.getByTestId("real-obo")).toBeTruthy());
     expect(screen.queryByTestId("scenario-picker")).toBeNull();
     // No modal until /api/info has answered, then REAL (the mode is read from the server).

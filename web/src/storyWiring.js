@@ -10,6 +10,13 @@ import { STEPS } from './storyScript.js';
 const text = (el) => (el && el.textContent ? el.textContent.trim() : '');
 const RUN_BTN = '[data-testid=real-obo-run]';
 
+// Story names the page each existing caption actually describes. The landing
+// supplies the prompt; raw Real frames keep their own numbered-frame tour.
+export function switchStoryTab(tab) {
+  const testId = tab === "agent" ? "tab-agent" : tab === "observability" ? "tab-teaching" : "tab-real-frames";
+  document.querySelector(`[data-testid=${testId}]`)?.click();
+}
+
 /** The first sentence, never cut mid-word (the video's first_sentence). */
 export function firstSentence(s, limit = 150) {
   let t = String(s || '').trim().split('\n')[0] || '';
@@ -147,7 +154,7 @@ export const NOT_YET = [];
 /** The script as engine steps. `captions` is /api/story; it supplies the Mock closing slide's replacement lines. */
 export function buildSteps({ captions, host, doc = document, win = window, script = STEPS, notYet = NOT_YET }) {
   return script.filter((s) => !notYet.includes(s.key)).map((s) => {
-    const step = { key: s.key, type: s.type, trigger: s.trigger, modes: s.modes, sampleKey: s.sampleKey, prefer: s.prefer, place: s.place, fixedSecs: s.fixedSecs, frameTimeoutMs: s.frameTimeoutMs };
+    const step = { key: s.key, type: s.type, trigger: s.trigger, modes: s.modes, sampleKey: s.sampleKey, prefer: s.prefer, place: s.place, fixedSecs: s.fixedSecs, frameTimeoutMs: s.frameTimeoutMs, tab: s.tab };
     if (s.type === 'bubble') {
       if (s.popout) Object.assign(step, popoutHooks(doc, s.popout, host));
       else step.target = s.target;

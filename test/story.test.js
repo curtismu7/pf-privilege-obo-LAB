@@ -135,7 +135,10 @@ test('story: no console screenshot is tracked, and the assets folder is ignored 
   try {
     tracked = execFileSync('git', ['ls-files', '--', 'video/assets', '*.jpg', '*.jpeg', '*.png'], { cwd: root, encoding: 'utf8' }).split('\n').filter(Boolean);
   } catch { /* no git here: the ignore rule above still ran */ }
-  if (tracked) assert.deepEqual(tracked, []);
+  // The pinned shared agent-run kit ships its own public Ping logo; the byte pins
+  // cover both it and its public copy. Every other image is still forbidden.
+  const sharedKitBrand = new Set(['web/public/branding/ping-logo.png', 'web/src/agent-run/branding/ping-logo.png']);
+  if (tracked) assert.deepEqual(tracked.filter((path) => !sharedKitBrand.has(path)), []);
 });
 
 test('story: the video reads its wording from the running lab and carries no copy of the shared overlay or holds (video/test_story_bridge.py)', () => {

@@ -1,0 +1,193 @@
+import React, { useEffect, useRef, useState } from "react";
+import "./agent-run/agent-run.css";
+import AgentColumn from "./agent-run/AgentColumn.jsx";
+import AgentRunLayout from "./agent-run/AgentRunLayout.jsx";
+import EvidenceColumn from "./agent-run/EvidenceColumn.jsx";
+import useRevealedHops from "./agent-run/useRevealedHops.js";
+import useChatResume from "./agent-run/useChatResume.js";
+import { nowOf } from "./agent-run/nowLine.js";
+import { governanceOf } from "./agent-run/governance.js";
+import { matchPrompt, promptsFor } from "./promptRouter.js";
+
+
+const LAB = "pf-privilege-obo";
+const safeJson = async (response) => {
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(body.message || body.error || `The run could not start (HTTP ${response.status}).`);
+  return body;
+};
+const completedTurn = (turn, body, hops, selected) => ({
+  ...turn,
+  working: false,
+  // A completed Mock refusal is a result, not an interrupted chat. Keep it
+  // rebuildable through the shared resume hook (Real is never replayed there).
+  status: selected.kind === "real" ? (body.ok ? "done" : "refused") : "done",
+  outcome: body.ok ? "PERMIT" : "DENY",
+  text: `${selected.text} finished: ${body.ok ? "allowed" : "refused"}. The Evidence column shows the actual result${body.http ? ` (HTTP ${body.http})` : ""}.`,
+  hops,
+  steps: hops,
+  ucId: turn.scenario || turn.shape,
+  runId: body.id,
+  governance: governanceOf(hops),
+});
+
+export default function AgentEvidence({ catalog, source = "mock", onRan, onReset, onActivate }) {
+  const [turns, setTurns] = useState([]);
+  const [current, setCurrent] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [selected, setSelected] = useState(null);
+  const [generation, setGeneration] = useState(0);
+  // The same logical run goes from a pending zero-hop state to its completed
+  // evidence. Key that transition so the shared hook reveals the finished hops;
+  // EvidenceColumn keeps current.id for its diagram-position persistence.
+  const live = useRevealedHops({ hops: current?.hops || [], runKey: current ? `${current.id}-${current.run ? "complete" : "pending"}` : "empty", animate: false, holds: "terminal" });
+  const prompts = promptsFor(catalog, source);
+  const promptsRef = useRef(prompts);
+  promptsRef.current = prompts;
+  const submitRef = useRef(null);
+  const activeRef = useRef(null);
+  const runGeneration = useRef(0);
+  const restoredRef = useRef(null);
+
+  useChatResume({ labId: LAB, turns, setTurns, mode: source, modeKnown: true, rebuild: (turn) => {
+    if (turn.hops?.length) return;
+    const prompt = promptsRef.current.find((p) => p.scenario?.id === turn.ucId || p.shape === turn.ucId);
+    if (prompt) {
+      restoredRef.current = turn;
+      queueMicrotask(() => submitRef.current?.(prompt, true));
+    }
+  } });
+
+  const resetMounted = useRef(false);
+  useEffect(() => {
+    // The shared resume hook reads the saved conversation in a layout effect. Do not wipe that
+    // restored text with this ordinary effect's first run; later mode changes and Start over do clear it.
+    if (!resetMounted.current) { resetMounted.current = true; return; }
+    setCurrent(null);
+    setSelected(null);
+    setTurns([]);
+    restoredRef.current = null;
+    activeRef.current = null;
+    runGeneration.current += 1;
+    setBusy(false);
+  }, [source, generation]);
+
+  // A restored chat is text only: the shared hook rebuilds its last completed Mock turn once.
+  // Starting it here (after the first effects, not during a render or a storage callback) lets that
+  // rebuilt result become the Evidence run again; Real is never rebuilt by useChatResume.
+  const onStartOver = async () => {
+    // Invalidate the request waiting for a reply before the reset request travels:
+    // an old run must never become the new conversation's Evidence result.
+    activeRef.current = null;
+    runGeneration.current += 1;
+    await fetch("/api/reset", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }).catch(() => null);
+    window.dispatchEvent(new CustomEvent("pfo:reset"));
+    setBusy(false);
+    setCurrent(null);
+    setSelected(null);
+    setTurns([]);
+    setGeneration((v) => v + 1);
+    onReset?.();
+  };
+
+  const run = async (prompt, rebuild = false) => {
+    if (activeRef.current) return;
+    const selectedRoute = matchPrompt(prompt.text, promptsRef.current);
+    if (selectedRoute.kind === "unknown") return;
+    // Picker/composer events can originate while Teaching + logs has hidden this
+    // landing. Bring the completed result into view instead of running invisibly.
+    // Restoring a completed Mock turn is the internal rebuild: never navigate for it.
+    if (!rebuild) onActivate?.();
+    const id = `${selectedRoute.kind}-${prompt.scenario?.id || prompt.shape}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const generationAtStart = runGeneration.current;
+    const stale = () => activeRef.current !== id || runGeneration.current !== generationAtStart;
+    const selectedPrompt = { ...selectedRoute, text: prompt.text };
+    const turn = {
+      id, you: prompt.text, working: true, steps: [], hops: [],
+      scenario: prompt.scenario?.id, shape: prompt.shape, ucId: prompt.scenario?.id || prompt.shape,
+    };
+    activeRef.current = id;
+    setBusy(true);
+    if (rebuild) setTurns((ts) => ts.map((t) => t.id === restoredRef.current?.id ? turn : t));
+    else setTurns((ts) => [...ts, turn]);
+    setCurrent({ id, hops: [], prompt: selectedPrompt });
+    window.dispatchEvent(new CustomEvent("pfo:run-start"));
+    let ok = false;
+    try {
+      const path = selectedRoute.kind === "real" ? "/api/real/obo/run" : "/api/run";
+      const body = selectedRoute.kind === "real" ? { shape: selectedRoute.shape, refusal: selectedRoute.refusal } : { scenario: selectedRoute.scenario.id };
+      const response = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      const result = await safeJson(response);
+      if (stale()) return;
+      const hops = result.evidenceHops || [];
+      const done = completedTurn(turn, result, hops, selectedPrompt);
+      setTurns((ts) => ts.map((t) => t.id === id ? done : t));
+      setCurrent({ id, hops, prompt: selectedPrompt, run: result });
+      onRan?.(result.id || null);
+      ok = true;
+    } catch (error) {
+      if (stale()) return;
+      const failed = { ...turn, working: false, status: "error", text: `The run could not start: ${error.message}` };
+      setTurns((ts) => ts.map((t) => t.id === id ? failed : t));
+      setCurrent(null);
+      onRan?.(null);
+    } finally {
+      if (!stale()) {
+        setBusy(false);
+        activeRef.current = null;
+        window.dispatchEvent(new CustomEvent("pfo:run-end", { detail: { ok } }));
+      }
+    }
+  };
+  submitRef.current = run;
+
+  const say = (text) => {
+    if (activeRef.current) return;
+    const route = matchPrompt(text, prompts);
+    if (route.kind === "unknown") {
+      setTurns((ts) => [...ts, { id: `note-${Date.now()}`, you: text, status: "note", text: "Pick a scenario from All prompts. I run only the exact flows listed there; nothing was started." }]);
+      return;
+    }
+    const prompt = prompts.find((p) => p.scenario?.id === route.scenario?.id || p.shape === route.shape);
+    if (prompt) run(prompt);
+  };
+
+  const working = busy || live.playing;
+  const status = busy ? "running" : current?.run?.ok === false ? "refused" : current ? "done" : "ready";
+  const decision = current?.run && live.done ? { outcome: current.run.ok ? "PERMIT" : "DENY", text: current.prompt.text } : null;
+  const agent = (
+    <AgentColumn
+      agent={{ initials: "PF", name: "On-behalf-of agent", actingFor: "the person in the selected PingFederate flow" }}
+      status={status}
+      now={nowOf(live)}
+      turns={turns.map((t) => t.working && t.id === current?.id ? { ...t, steps: live.shown, hops: current?.hops || [] } : t)}
+      live={live}
+      starter={{ title: "Choose an OBO flow", blurb: "Every flow is deterministic. Pick All prompts to run one, or copy its exact label into the composer. Real choices include their deliberate refused control." }}
+      picker={{ label: "All prompts", groups: [{ label: "Flow (run)", items: prompts.map((p) => ({ id: p.id, text: p.text, title: p.scenario ? `Tool: ${p.scenario.tool}; expected result: ${p.scenario.expect}` : "Runs the flow and its refused control", testId: `prompt-${p.id}`, onPick: () => run(p) })) }] }}
+      composer={{ kind: "chat", onSubmit: say, running: working, maxLength: 240, placeholder: "Ask for an OBO flow from All prompts…", history: turns.map((t) => t.you) }}
+    />
+  );
+  const evidence = (
+    <EvidenceColumn
+      labId={LAB}
+      hops={current?.hops || []}
+      shown={live.shown}
+      selected={selected}
+      onSelect={setSelected}
+      onCloseDetail={() => setSelected(null)}
+      decision={decision}
+      started={Boolean(current?.hops.length)}
+      working={working}
+      runKey={current?.id}
+      onReplay={live.replay}
+      onSkip={live.skip}
+      saveTurns={turns.filter((t) => t.runId === current?.run?.id)}
+      real={source === "real"}
+      // The legacy studio graph has different nodes from this run. The shared kit draws only observed hops instead.
+      starterCast={source === "real" ? ["browser", "bff", "idp", "privilege", "mcp"] : ["browser", "bff", "idp", "gateway", "privilege", "mcp"]}
+    >
+        {/* The original raw-token inspector stays on Raw Real frames. */}
+    </EvidenceColumn>
+  );
+  return <AgentRunLayout labId={LAB} agent={agent} evidence={evidence} onStartOver={onStartOver} />;
+}

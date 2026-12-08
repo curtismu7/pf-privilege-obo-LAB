@@ -114,10 +114,13 @@ describe("buildSteps", () => {
     document.body.innerHTML = `<button data-testid="real-obo-run">Run</button><div class="run-obs-slot"></div><div data-testid="flow-sim"></div>
       <div data-testid="frame-4">Frame 4</div>`;
     const by = Object.fromEntries(buildSteps({ captions, host }).map((s) => [s.key, s]));
-    expect(by.p1_intro.target).toBe("[aria-label='Which shape']");
+    expect(by.p1_intro.target).toBe('[aria-label="All prompts"]');
+    expect(by.p1_intro.tab).toBe("agent");
+    expect(by.p1_run.tab).toBe("frames");
     expect(by.p1_refused_frame.target).toBe("[data-testid=frame-4]");
     expect(by.story_observability.target).toBe(".run-obs-slot");
-    expect(by.sample_walk_intro.target).toBe("[data-testid=flow-sim]");
+    expect(by.sample_walk_intro.target).toBe('[aria-label="All prompts"]');
+    expect(by.sample_walk_intro.tab).toBe("agent");
     expect(by.p1_signin.target()).toBeNull();   // frame 1 is not on the page: the step is skipped
   });
 

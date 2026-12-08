@@ -18,6 +18,7 @@ import RunObservability from "./run-observability/RunObservability.jsx";
 import RunObsLoading from "./RunObsLoading.jsx";
 import { getDiagram } from "./diagram-data.js";
 import PrivilegeCheck from "./privilege-check/PrivilegeCheck.jsx";
+import AgentEvidence from "./AgentEvidence.jsx";
 
 // Story mode is loaded only when the viewer switches it on, so the page in Demo mode does not pay for it.
 const StoryRoot = lazy(() => import("./StoryRoot.jsx"));
@@ -100,6 +101,22 @@ export default function App() {
   const [obsBusy, setObsBusy] = useState(false);
   const [modeError, setModeError] = useState(null); // the server's reason when it refuses a mode switch (a Real run in flight)
   const [obsReadAt, setObsReadAt] = useState(null);
+  const [tab, setTab] = useState("agent");
+  const [teachingShow, setTeachingShow] = useState("flow");
+  const currentTab = tab;
+  const reset = async () => {
+    // TopMenu's desktop button emits the agent bridge itself; the lab's header
+    // capture supplies it for the phone sheet. AgentEvidence owns the one
+    // server reset and pfo event, and onReset clears the run-record target.
+    setActiveScenario(null);
+  };
+
+  // The event reaches the agent even while its landing is on another shell tab.
+  const resetAgentOnEvent = (event) => {
+    if (event.target.closest?.('[data-testid="sheet-reset"]')) {
+      window.dispatchEvent(new CustomEvent("lab:top-menu-reset"));
+    }
+  };
 
   useEffect(() => {
     const onKey = (e) => {
@@ -147,6 +164,7 @@ export default function App() {
   };
 
   const onView = (on) => {
+    if (on) setTab("agent");
     setStoryOn(on);
     try { localStorage.setItem(storyKey(STORY_PREFIX), on ? "story" : "demo"); } catch { /* storage blocked: the choice just does not persist */ }
   };
@@ -172,26 +190,25 @@ export default function App() {
 
   const data = catalog.data;
   const actorGroup = (actorOutcome = "actor-two-tokens") => {
-    const outcome = data?.scenarios.find((s) => s.id === actorOutcome);
-    return outcome && { ...outcome, id: "actor-group", label: "Two tokens (actor)", actorOutcome };
+    const actors = (data?.scenarios || []).filter((s) => s.group === "Two tokens (actor)");
+    const outcome = actors.find((s) => s.id === actorOutcome) || actors[0];
+    return outcome && { ...outcome, id: "actor-group", label: "Two tokens (actor)", actorOutcome: outcome.id };
   };
   const selectActorOutcome = (actorOutcome) => setActiveScenario(actorGroup(actorOutcome));
-  const scenarioChoices = [...(data?.scenarios || []).filter((s) => !s.group), ...data?.scenarios.some((s) => s.group === "Two tokens (actor)") ? [actorGroup(activeScenario?.actorOutcome)] : []];
+  const scenarioChoices = [...(data?.scenarios || []).filter((s) => !s.group), ...((data?.scenarios || []).some((s) => s.group === "Two tokens (actor)") ? [actorGroup(activeScenario?.actorOutcome)] : [])];
   return (
     <div className="app">
-      <header className="shell-bar">
+      <header className="shell-bar" onClickCapture={resetAgentOnEvent}>
         <div className="shell-brand">
           <span className="brand-mark" aria-hidden="true">
             ◆
           </span>
           On-behalf-of (OBO) in PingOne Privilege
         </div>
-        <nav className="shell-nav" aria-label="Sections">
-          <a href="#flow" aria-current="page">
-            Flow
-          </a>
-          <a href="#steps">Steps</a>
-          <a href="#issues">Issues</a>
+        <nav className="shell-nav" aria-label="Lab page">
+          <button type="button" aria-pressed={currentTab === "agent"} onClick={() => setTab("agent")} data-testid="tab-agent" aria-current={currentTab === "agent" ? "page" : undefined}>Agent + Evidence</button>
+          <button type="button" aria-pressed={currentTab === "teaching" && teachingShow === "flow"} onClick={() => { setTab("teaching"); setTeachingShow("flow"); }} data-testid="tab-teaching" aria-current={currentTab === "teaching" && teachingShow === "flow" ? "page" : undefined}>Teaching + logs</button>
+          <button type="button" aria-pressed={currentTab === "teaching" && teachingShow === "real"} onClick={() => { setTab("teaching"); setTeachingShow("real"); }} data-testid="tab-real-frames" aria-current={currentTab === "teaching" && teachingShow === "real" ? "page" : undefined}>Raw Real frames</button>
         </nav>
         <div className="shell-right">
           <TopMenu
@@ -199,6 +216,7 @@ export default function App() {
             theme={{ value: theme, onChange: setTheme }}
             present={{ active: presenter, onToggle: () => setPresenter((v) => !v), label: "Presenter (Alt+P)" }}
           talkTrack={{ active: talkOpen, onToggle: () => setTalkOpen((v) => !v) }}
+            onReset={reset}
             extra={<><label className="speed-control" htmlFor="speed">Speed
               <select id="speed" value={speed} onChange={(e) => setSpeed(Number(e.target.value))}>
                 <option value={0.5}>0.5×</option>
@@ -214,7 +232,13 @@ export default function App() {
         </div>
       </header>
       <div className="accent-rule" aria-hidden="true" />
-      <main>
+      <main id="agent-evidence-main" aria-label="Agent and Evidence" hidden={currentTab !== "agent"}>
+        {info.data && modeKnown ? <AgentEvidence catalog={data || { scenarios: [] }} source={source} onRan={ran} onReset={() => ran(undefined)} onActivate={() => setTab("agent")} /> : <section className="card" aria-live="polite">Loading the lab…</section>}
+        <section className="card" data-testid="agent-issues">
+          <details><summary>Issues and what Privilege does</summary><IssuesPanel issues={(data && data.issues) || []} does={(data && data.does) || []} cant={(data && data.cant) || []} /></details>
+        </section>
+      </main>
+      <main id="teaching-main" aria-label="Teaching and run logs" hidden={currentTab !== "teaching"}>
 
         {source !== "real" && info.data && (info.data.gatewayCheckAvailable === false
           ? <section className="pcard" data-testid="privilege-check" aria-label="Privilege gateway"><h3>Privilege gateway</h3><p className="hint">This gateway check is Real-only and is not configured. Mock keeps working without it.</p></section>
@@ -226,8 +250,10 @@ export default function App() {
             {presenterSay(activeScenario) || "Pick a scenario and press Simulate."}
           </aside>
         )}
-        {source === "real" ? (
+        {teachingShow === "real" ? (
           <RealObo onRan={ran} />
+        ) : source === "real" ? (
+          <section className="card" data-testid="real-teaching-note"><h3>Run observability and the OBO teaching steps</h3><p>The landing runs every Real flow deterministically. The original raw-token inspector is on <b>Raw Real frames</b>; its existing numbered-frame tour stays there too.</p></section>
         ) : (
           <>
             <ScenarioPicker scenarios={scenarioChoices} active={activeScenario} onSelect={(scenario, actorOutcome) => setActiveScenario(actorOutcome ? actorGroup(actorOutcome) : scenario)} />

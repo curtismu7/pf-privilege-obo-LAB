@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { createOverlay } from "./story/overlay.js";
 import { createStory } from "./story/engine.js";
 import StoryBar from "./story/StoryBar.jsx";
-import { createHost, buildSteps } from "./storyWiring.js";
+import { createHost, buildSteps, switchStoryTab } from "./storyWiring.js";
 
 // Story mode, loaded only when the viewer turns Story on (App.jsx lazy-loads this file, so Demo mode never pays for it). It fetches the wording, builds the
 // engine from the script and the page host, starts the walk-through, and tears everything down when it is switched off. Changing Mock/Real mid-story restarts
@@ -29,6 +29,7 @@ export default function StoryRoot({ mode, ready = true, onExit, prefix = "pfo" }
       .then((captions) => {
         if (!live) return;
         const host = createHost({ mode: () => modeRef.current });
+        host.switchTab = switchStoryTab;
         const overlay = createOverlay();
         const s = createStory({ steps: buildSteps({ captions, host }), captions, overlay, host, store: storage(), prefix });
         let wasActive = false;
