@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import ReactFlow, { Background, Controls, MarkerType } from "reactflow";
+import ReactFlow, { applyNodeChanges, BaseEdge, Background, Controls, getBezierPath, MarkerType, Position } from "reactflow";
 import "reactflow/dist/style.css";
 import { postJson } from "./api.js";
 import { getDiagram, getActorDiagram } from "./diagram-data.js";
@@ -22,35 +22,73 @@ const GROUP_COLOR = {
   tools: "var(--lane-mcp, #1baf7a)"
 };
 
-function studioNodes(diagram = studio) {
+function StudioEdgeLabel({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, data, ...props }) {
+  const { compact } = data;
+  const [path, x, y] = getBezierPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition });
+  if (![x, y].every(Number.isFinite)) return null;
+  const lines = String(data.shortLabel).split("\n");
+  const lineHeight = 18;
+  const maxChars = Math.max(...lines.map((line) => line.length));
+  const boxWidth = maxChars * (compact ? 7.1 : 7.4) + 18;
+  const boxHeight = lines.length * lineHeight + 8;
+  return (
+    <>
+      <BaseEdge {...props} path={path} />
+      <foreignObject x={x - boxWidth / 2} y={y - boxHeight / 2 - 45} width={boxWidth} height={boxHeight} className="actor-edge-label">
+        <div xmlns="http://www.w3.org/1999/xhtml" className={`actor-edge-label-text${compact ? " compact" : ""}`}>
+          {lines.map((line) => <span key={line}>{line}</span>)}
+        </div>
+      </foreignObject>
+    </>
+  );
+}
+
+function studioNodes(diagram = studio, compact = false) {
   return diagram.nodes.map((n) => ({
     id: n.id,
-    position: { x: n.x ?? 0, y: n.y ?? 0 },
+    position: compact && diagram.mobile?.[n.id] ? diagram.mobile[n.id] : { x: n.x ?? 0, y: n.y ?? 0 },
     data: {
       label: [n.label, ...(n.sub || [])].join("\n"),
       lane: n.group
     },
+    sourcePosition: diagram === actorStudio ? (compact ? Position.Bottom : Position.Right) : undefined,
+    targetPosition: diagram === actorStudio ? (compact ? Position.Top : Position.Left) : undefined,
     style: {
-      width: 200,
+      width: diagram === actorStudio ? (compact ? 260 : 214) : 200,
       borderTop: `3px solid ${GROUP_COLOR[n.group] || "var(--control-border, #888)"}`
     }
   }));
 }
 
-function studioEdges(diagram = studio) {
+function studioEdges(diagram = studio, compact = false) {
   return (diagram.edges || []).map((e, i) => ({
     id: e.id || `se${i}`,
     source: e.source,
     target: e.target,
-    label: e.label || undefined,
+    ariaLabel: e.label || undefined,
+    label: diagram === actorStudio ? undefined : e.label || undefined,
+    data: { shortLabel: e.shortLabel, compact },
+    type: diagram === actorStudio ? "actor" : undefined,
     animated: true
   }));
+}
+
+function useActorWidth() {
+  const [width, setWidth] = useState(() => window.innerWidth);
+  useEffect(() => {
+    const update = () => setWidth(window.innerWidth);
+    window.addEventListener("resize", update);
+    return () => window.removeEventListener("resize", update);
+  }, []);
+  return width;
 }
 
 const isActorScenario = (scenario) => scenario?.id === "actor-group" || scenario?.group === "Two tokens (actor)";
 
 export default function FlowSim({ catalog, activeScenario, onActorOutcome, onScenarioDone, speed }) {
   const actorFlow = isActorScenario(activeScenario);
+  const width = useActorWidth();
+  const compact = actorFlow && width < 600;
   const diagram = actorFlow ? actorStudio : studio;
   const [nodes, setNodes] = useState(() => studioNodes());
   const [edges, setEdges] = useState(() => studioEdges());
@@ -72,11 +110,11 @@ export default function FlowSim({ catalog, activeScenario, onActorOutcome, onSce
   }, [activeScenario?.actorOutcome]);
 
   useEffect(() => {
-    setNodes(studioNodes(diagram));
-    setEdges(studioEdges(diagram));
+    setNodes(studioNodes(diagram, compact));
+    setEdges(studioEdges(diagram, compact));
     setResult(null);
     setWalkIndex(-1);
-  }, [actorFlow]);
+  }, [actorFlow, compact]);
 
   useEffect(() => {
     if (actorFlow && chosenActor?.tool) setTool(chosenActor.tool);
@@ -84,8 +122,8 @@ export default function FlowSim({ catalog, activeScenario, onActorOutcome, onSce
   }, [chosenActor?.tool, actorFlow]);
 
   const reset = () => {
-    setNodes(studioNodes(diagram).map((n) => ({ ...n, position: { ...n.position } })));
-    setEdges(studioEdges(diagram).map((e) => ({ ...e, animated: true, style: undefined, labelStyle: undefined, markerEnd: undefined })));
+    setNodes(studioNodes(diagram, compact).map((n) => ({ ...n, position: { ...n.position } })));
+    setEdges(studioEdges(diagram, compact).map((e) => ({ ...e, animated: true, style: undefined, labelStyle: undefined, markerEnd: undefined })));
     setResult(null);
     setWalkIndex(-1);
   };
@@ -157,7 +195,7 @@ export default function FlowSim({ catalog, activeScenario, onActorOutcome, onSce
     if (runRes && onScenarioDone) onScenarioDone(runRes.body);
   };
 
-  const onNodesChange = () => {}; // positions update internally via ReactFlow
+  const onNodesChange = (changes) => setNodes((prev) => applyNodeChanges(changes, prev));
 
   return (
     <section className="card" data-testid="flow-sim">
@@ -184,15 +222,19 @@ export default function FlowSim({ catalog, activeScenario, onActorOutcome, onSce
           </label>
         ) : <span className="hint">Speed comes from the header control; Reset restores box positions.</span>}
       </div>
-      <div className="flow-canvas" style={{ height: 520 }}>
+      <div className={`flow-canvas${actorFlow ? " flow-canvas--actor" : ""}`} style={{ height: compact ? 1180 : actorFlow ? 540 : 520 }}>
         <ReactFlow
+          key={compact ? "actor-compact" : actorFlow ? "actor-wide" : "studio"}
           nodes={nodes}
           edges={edges}
           onNodesChange={onNodesChange}
           onNodeDragStop={(_, node) => setNodes((prev) => prev.map((n) => (n.id === node.id ? node : n)))}
           nodesDraggable
+          edgeTypes={{ actor: StudioEdgeLabel }}
           nodesConnectable={false}
-          fitView
+          fitView={!compact}
+          defaultViewport={compact ? { x: 7, y: 70, zoom: 1 } : { x: 0, y: 0, zoom: 1 }}
+          minZoom={compact ? 1 : 0.5}
           proOptions={{ hideAttribution: true }}
         >
           <Background />

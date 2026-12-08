@@ -42,7 +42,7 @@ function mockFetch(overrides = {}) {
         does: ["d1"],
         cant: ["c1"]
       });
-    if (path === "/api/info") return j({ source: "mock", realAvailable: false, realReason: "no real" });
+    if (path === "/api/info") return j({ source: "mock", realAvailable: false, gatewayCheckAvailable: false, realReason: "no real" });
     if (path === "/api/run")
       return j({
         id: "r1",
@@ -81,6 +81,29 @@ describe("App", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Happy" })).toBeTruthy());
     await waitFor(() => expect(screen.getByText("What Privilege does here")).toBeTruthy());
     expect(screen.getByText("What Privilege does here")).toBeTruthy();
+  });
+
+  it("Mock explains that the older gateway check is Real-only instead of posting its expected 409", async () => {
+    const calls = mockFetch({
+      "GET /api/info": () => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ source: "mock", realAvailable: true, gatewayCheckAvailable: false }) }),
+      "POST /api/gateway-check": () => { throw new Error("Mock must not call the Real-only gateway check"); }
+    });
+    render(<App />);
+    const note = await screen.findByText("This gateway check is Real-only and is not configured. Mock keeps working without it.");
+    expect(note.getAttribute("role")).not.toBe("alert");
+    expect(screen.queryByText("the lab answered 409")).toBeNull();
+    await waitFor(() => expect(calls.some((c) => c.path === "/api/gateway-check")).toBe(false));
+  });
+
+  it("a configured older gateway check still mounts the unchanged shared card", async () => {
+    const calls = mockFetch({
+      "GET /api/info": () => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ source: "mock", realAvailable: true, realReason: "stubbed configured check", gatewayCheckAvailable: true }) }),
+      "POST /api/gateway-check": () => Promise.resolve({ ok: false, status: 409, json: () => Promise.resolve({ message: "stubbed refusal; no live call" }) })
+    });
+    render(<App />);
+    expect(await screen.findByText("stubbed refusal; no live call")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Run the gateway check" })).toBeTruthy();
+    expect(calls.some((c) => c.path === "/api/gateway-check")).toBe(true);
   });
 
   it("Got it is remembered for the session: a second render does not show the modal again", async () => {

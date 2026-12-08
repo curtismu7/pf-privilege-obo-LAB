@@ -99,6 +99,44 @@ main {
   border-radius: 8px;
 }
 
+.flow-canvas--actor .react-flow__node-default {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 14px 10px;
+  font-size: 15px;
+  line-height: 1.4;
+  font-weight: 500;
+  white-space: pre-line;
+}
+
+/* The edge's full explanatory sentence remains its aria-label; only its concise visual label is painted. */
+
+.flow-canvas--actor .actor-edge-label-text {
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--control-border);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.35;
+  text-align: center;
+}
+
+.flow-canvas--actor .actor-edge-label-text.compact {
+  font-size: 14px;
+}
+
+.flow-canvas--actor .react-flow__edge-path {
+  stroke: var(--muted);
+  stroke-width: 1.5;
+}
+
 .btn-primary {
   background: var(--accent);
   color: var(--obo-on-accent);

@@ -247,7 +247,13 @@ test("catalog serves steps, scenarios and issues", async () => {
     assert.equal(body.steps.length, 7);
     assert.ok(body.opening && body.opening.headline && /MCP tool/.test(body.opening.headline));
     assert.equal(body.scenarios.length, 12);
-    assert.ok(body.issues.length >= 10);
+    assert.equal(body.issues.length, 12);
+    const verified = body.issues.find((i) => i.id === "obo-staging");
+    assert.match(verified.title, /verified end to end/i);
+    assert.match(verified.what, /2026-11-13/);
+    assert.match(verified.what, /2026-12-08/);
+    assert.match(verified.what, /sub = user.*act\.sub = agent/);
+    assert.ok(!body.issues.some((i) => /not yet proven end to end/i.test(i.title)));
     assert.ok(body.does.length >= 5);
     assert.ok(body.cant.length >= 4);
   });
