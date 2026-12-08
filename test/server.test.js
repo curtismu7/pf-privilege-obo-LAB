@@ -169,7 +169,9 @@ test("two-token Mock scenarios: one token, an explicit client-credentials actor,
     assert.deepEqual(one.body.backend.actor, { sub: "privilege-gw-obo", act: { sub: "agent-client-example" } });
     assert.deepEqual(two.body.backend.actor, { sub: "agent-client-example", act: { sub: "agent-client-example" } });
     assert.equal(bad.body.backend, null);
-    assert.equal(bad.body.trace.response.body, "backend token exchange failed");
+    assert.equal(bad.body.trace.response.body, "backend token exchange failed\n");
+    assert.equal(Buffer.byteLength(bad.body.trace.response.body), 30);
+    assert.equal(bad.body.trace.response.headers["content-length"], "30");
     assert.equal(bad.body.trace.response.headers["content-type"], "text/plain; charset=utf-8");
     assert.match(bad.body.hops.at(-1).reason, /^Gateway HTTP 502 backend token exchange failed:/);
     assert.equal(one.body.headers["X-Actor-Token"], undefined);

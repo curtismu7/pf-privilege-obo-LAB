@@ -22,9 +22,10 @@ garbage-actor refusal. It is not a UI-standard conversion.
   `tools/list`, then `whoami`. It displays issued claims and headers in its frames.
 - The existing refusal control keeps its one-token behaviour for older shapes. For
   the actor shape it sends the valid subject plus a garbage actor: HTTP 502 with
-  the exact plain-text body `backend token exchange failed` is the expected refusal
-  and no backend response for that control is displayed. Every other 502 remains an
-  error. The normal valid run completes successfully first.
+  the plain-text body `backend token exchange failed\n` (one trailing newline,
+  content length 30) is the expected refusal. The comparison trims trailing
+  whitespace and no backend response for that control is displayed. Every other
+  502 remains an error. The normal valid run completes successfully first.
 - Mock exposes the three labelled outcomes and corresponding claims. Its simulated
   garbage-actor gateway trace uses the same plain-text 502 as the observed live
   response. Mock traces
@@ -68,9 +69,11 @@ this session's independent subagent; neither is approval to merge.
 The Claude live check on `975ab9e` passed the Agent-side, Gateway OBO, and valid
 actor shapes through `whoami`. It exposed that this lab's original garbage-actor
 fixture invented a JSON error; the real v1.261204 gateway on `lab-obo-pf` returned
-502, `text/plain; charset=utf-8`, and `backend token exchange failed`. The fixture
-was changed first and the old parser produced `run.ok=false`; the exact-text
-correction and a different-502 regression now pass. Three other defensive inputs
+502, `text/plain; charset=utf-8`, and `backend token exchange failed`; its recheck of
+`703a5ff` corrected the exact wire body to `backend token exchange failed\n` with
+content length 30. Each live-shaped fixture was changed first and the old parser
+produced `run.ok=false`; first exact text and now `trimEnd()` accept the refusal.
+The different-502 regression still passes. Three other defensive inputs
 are synthetic, not claimed live replies: actor-issuance 400/`invalid_client`, an
 issuance body without `access_token`, and actor-control 401/403 `forbidden`.
 Success envelopes and backend wrappers are representative shapes from the
