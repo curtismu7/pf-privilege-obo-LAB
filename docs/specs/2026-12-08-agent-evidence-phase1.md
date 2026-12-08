@@ -1,6 +1,6 @@
 # PingFederate OBO Agent + Evidence phase 1 spec
 
-**Status:** agreed by the owner's "build now" handoff, 2026-12-08. **Owner:** curtismu7. **Tier:** 2.
+**Status:** verified implementation, with Console waiting for the shared kit and live Real verification still owner-run; 2026-12-08. **Owner:** curtismu7. **Tier:** 2.
 
 ## Goal
 Move the PingFederate → Privilege OBO demo to the shared Agent case beside the shared five-view Evidence column. A deterministic prompt selects the exact existing flow, in Mock or Real, without a model or new credential.
@@ -12,7 +12,7 @@ Move the PingFederate → Privilege OBO demo to the shared Agent case beside the
 4. Every flow exposes refused controls: made-up agent token 401 and garbage actor 502. Refusal is a result, not a UI failure. The garbage-actor stub uses exactly `text/plain; charset=utf-8` and `backend token exchange failed\n`.
 5. Sequence, Movie reel, Topology, Tokens and Flow show actual recorded hops for sign-in, exchange, actor grant where present, gateway and backend. Mock preserves its labeled token behavior; Real keeps its existing tokens and inferred gateway checks. No invented logs or checks.
 6. The opening lesson, Steps, Issues, supporting run panels and talk track remain reachable on other tabs. Story operates on the new landing view with Start over integration. `video/take.py` and `video/releases/` are unchanged.
-7. Start over clears local turns/evidence and creates a fresh server run; reload only restores a completed result, never triggers Real. Mode change clears the previous run.
+7. Start over clears local turns/evidence and creates a fresh server run; it also clears Teaching or raw Real results when the Agent has no turns, including a delayed response. A mobile menu Reset performs this same reset once. Reload only restores a completed result, never triggers Real. Mode change clears the previous run.
 8. Diagram nodes are measured inside their panels at 1600 and 375 after a run and viewport resize, in light and dark.
 
 ## Unhappy paths

@@ -50,6 +50,43 @@ function mockFetch({ cfg = CONFIG, run = RUN, runStatus = 200, source = "real" }
 }
 
 describe("Real OBO page", () => {
+  it("top-menu Reset clears a raw Real run even when the Agent has no turns", async () => {
+    const calls = mockFetch();
+    render(<App />);
+    await screen.findByTestId("wtt-select");
+    fireEvent.click(screen.getByTestId("tab-real-frames"));
+    await screen.findByTestId("real-obo-run");
+    expect(screen.queryByTestId("turn")).toBeNull();
+    fireEvent.click(screen.getByTestId("real-obo-run"));
+    await screen.findByTestId("real-obo-frames");
+    fireEvent.click(screen.getByTestId("reset"));
+    await waitFor(() => expect(screen.queryByTestId("real-obo-frames")).toBeNull());
+    expect(calls.filter((c) => c.path === "/api/reset")).toHaveLength(1);
+  });
+
+  it("top-menu Reset ignores an in-flight raw Real response when the Agent has no turns", async () => {
+    const calls = mockFetch();
+    let respond;
+    const reply = global.fetch;
+    global.fetch = (path, opts) => path === "/api/real/obo/run"
+      ? new Promise((resolve) => { respond = () => resolve({ ok: true, status: 200, json: () => Promise.resolve(RUN) }); })
+      : reply(path, opts);
+    render(<App />);
+    await screen.findByTestId("wtt-select");
+    fireEvent.click(screen.getByTestId("tab-real-frames"));
+    await screen.findByTestId("real-obo-run");
+    fireEvent.click(screen.getByTestId("real-obo-run"));
+    await waitFor(() => expect(screen.getByTestId("real-obo-run").disabled).toBe(true));
+    expect(screen.queryByTestId("turn")).toBeNull();
+    fireEvent.click(screen.getByTestId("reset"));
+    await waitFor(() => expect(screen.getByTestId("real-obo-run").disabled).toBe(false));
+    expect(calls.filter((c) => c.path === "/api/reset")).toHaveLength(1);
+    await act(async () => { respond(); });
+    expect(screen.queryByTestId("real-obo-frames")).toBeNull();
+    expect(screen.queryByTestId("real-obo-error")).toBeNull();
+    expect(screen.queryByTestId("turn")).toBeNull();
+  });
+
   it("runs the chosen shape and shows numbered frames with their state", async () => {
     const calls = mockFetch();
     render(<RealObo />);

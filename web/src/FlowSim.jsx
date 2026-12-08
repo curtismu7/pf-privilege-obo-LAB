@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import ReactFlow, { applyNodeChanges, BaseEdge, Background, Controls, getBezierPath, MarkerType, Position } from "reactflow";
 import "reactflow/dist/style.css";
 import { postJson } from "./api.js";
@@ -94,6 +94,7 @@ export default function FlowSim({ catalog, activeScenario, onActorOutcome, onSce
   const [edges, setEdges] = useState(() => studioEdges());
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState(null);
+  const runGeneration = useRef(0);
   const [walkIndex, setWalkIndex] = useState(-1);
   const [tool, setTool] = useState("SearchIndexTool");
   const [actorOutcome, setActorOutcome] = useState("actor-two-tokens");
@@ -122,11 +123,17 @@ export default function FlowSim({ catalog, activeScenario, onActorOutcome, onSce
   }, [chosenActor?.tool, actorFlow]);
 
   const reset = () => {
+    runGeneration.current += 1;
+    setRunning(false);
     setNodes(studioNodes(diagram, compact).map((n) => ({ ...n, position: { ...n.position } })));
     setEdges(studioEdges(diagram, compact).map((e) => ({ ...e, animated: true, style: undefined, labelStyle: undefined, markerEnd: undefined })));
     setResult(null);
     setWalkIndex(-1);
   };
+  useEffect(() => {
+    window.addEventListener("pfo:reset", reset);
+    return () => window.removeEventListener("pfo:reset", reset);
+  });
 
   const colorEdge = (index, ok) => {
     setEdges((prev) =>
@@ -144,9 +151,11 @@ export default function FlowSim({ catalog, activeScenario, onActorOutcome, onSce
   };
 
   const run = async (scenario) => {
+    reset();
+    const generationAtStart = runGeneration.current;
+    const stale = () => runGeneration.current !== generationAtStart;
     setRunning(true);
     setResult(null);
-    reset();
     setEdges((prev) => prev.map((e) => ({ ...e, animated: true })));
     // The page announces runs so the Story bar can say whose turn it is (a Mock replay of a recorded shape is still a run).
     window.dispatchEvent(new CustomEvent("pfo:run-start"));
@@ -161,13 +170,17 @@ export default function FlowSim({ catalog, activeScenario, onActorOutcome, onSce
     }
     if (!actor) {
       await delay(500);
+      if (stale()) return;
       colorEdge(0, true); // SSO
       await delay(500);
+      if (stale()) return;
     }
     // The user comes from the vertical cast (server-side fill uses the pack default).
     const ex = await postJson("/api/exchange", { user: catalog && catalog.cast ? catalog.cast.castUser : "priya.nair" });
+    if (stale()) return;
     if (!actor) colorEdge(1, ex.status === 200);
     await delay(500);
+    if (stale()) return;
 
     // The scenario's own tool wins; the picker is the fallback for custom runs.
     const effectiveTool = scenario.tool || tool;
@@ -177,6 +190,7 @@ export default function FlowSim({ catalog, activeScenario, onActorOutcome, onSce
       subjectToken: ex.body && ex.body.token,
       tool: effectiveTool
     }).catch(() => null);
+    if (stale()) return;
     const hops = (runRes && runRes.body && runRes.body.hops) || [];
     // The actor diagram walks only the actual hops: issuance when issued, then the
     // gateway exchange and, on success, backend. Nothing is mapped to NHI/grant/Cedar.
@@ -184,11 +198,14 @@ export default function FlowSim({ catalog, activeScenario, onActorOutcome, onSce
     for (let h = 0; h < hops.length && h < (actor ? 3 : 4); h++) {
       const hop = hops[h];
       if (actor && hop.stage === "actor-grant" && scenario.id === "actor-one-token") continue;
+      if (stale()) return;
       setWalkIndex(h);
       colorEdge(actor ? actorEdges[hop.stage] : h + 2, hop.ok);
       await delay(600);
+      if (stale()) return;
       if (!hop.ok) break;
     }
+    if (stale()) return;
     setResult(runRes && runRes.body);
     setRunning(false);
     window.dispatchEvent(new CustomEvent("pfo:run-end", { detail: { ok: Boolean(runRes && runRes.status === 200) } }));

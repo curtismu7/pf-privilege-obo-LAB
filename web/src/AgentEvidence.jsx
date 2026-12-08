@@ -72,22 +72,34 @@ export default function AgentEvidence({ catalog, source = "mock", onRan, onReset
     setBusy(false);
   }, [source, generation]);
 
-  // A restored chat is text only: the shared hook rebuilds its last completed Mock turn once.
-  // Starting it here (after the first effects, not during a render or a storage callback) lets that
-  // rebuilt result become the Evidence run again; Real is never rebuilt by useChatResume.
-  const onStartOver = async () => {
-    // Invalidate the request waiting for a reply before the reset request travels:
-    // an old run must never become the new conversation's Evidence result.
+  const clear = () => {
+    // Invalidate a waiting reply before clearing the view. App has already
+    // announced pfo:reset for the shell; the shared Agent has cleared the chat.
     activeRef.current = null;
     runGeneration.current += 1;
-    await fetch("/api/reset", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }).catch(() => null);
-    window.dispatchEvent(new CustomEvent("pfo:reset"));
     setBusy(false);
     setCurrent(null);
     setSelected(null);
     setTurns([]);
     setGeneration((v) => v + 1);
-    onReset?.();
+  };
+  useEffect(() => {
+    window.addEventListener("pfo:reset", clear);
+    return () => window.removeEventListener("pfo:reset", clear);
+  }, []);
+
+  // A restored chat is text only: the shared hook rebuilds its last completed Mock turn once.
+  // Starting it here (after the first effects, not during a render or a storage callback) lets that
+  // rebuilt result become the Evidence run again; Real is never rebuilt by useChatResume.
+  const onStartOver = async () => {
+    // App supplies and owns its one server reset. In standalone use, retain the
+    // component's previous self-contained reset behavior.
+    clear();
+    if (onReset) await onReset();
+    else {
+      await fetch("/api/reset", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }).catch(() => null);
+      window.dispatchEvent(new CustomEvent("pfo:reset"));
+    }
   };
 
   const run = async (prompt, rebuild = false) => {

@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useEffect, useRef, useState } from "react";
+import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import TopMenu from "./top-menu/TopMenu.jsx";
 import ShelfLink from "./components/ShelfLink.jsx";
 import StoryToggle, { storyKey } from "./story/StoryToggle.jsx";
@@ -104,19 +104,25 @@ export default function App() {
   const [tab, setTab] = useState("agent");
   const [teachingShow, setTeachingShow] = useState("flow");
   const currentTab = tab;
-  const reset = async () => {
-    // TopMenu's desktop button emits the agent bridge itself; the lab's header
-    // capture supplies it for the phone sheet. AgentEvidence owns the one
-    // server reset and pfo event, and onReset clears the run-record target.
+  // Reset belongs to the lab, not to the presence of an Agent conversation turn:
+  // Raw Real frames and Teaching + logs can own a run while the Agent is empty.
+  // Desktop TopMenu also emits this event after onReset; the pending request
+  // makes the Agent's resulting Start-over callback share the same reset.
+  const resetRequest = useRef(null);
+  const reset = useCallback(() => {
+    if (resetRequest.current) return resetRequest.current;
+    resetRequest.current = Promise.resolve();
     setActiveScenario(null);
-  };
-
-  // The event reaches the agent even while its landing is on another shell tab.
-  const resetAgentOnEvent = (event) => {
-    if (event.target.closest?.('[data-testid="sheet-reset"]')) {
-      window.dispatchEvent(new CustomEvent("lab:top-menu-reset"));
-    }
-  };
+    ran(undefined);
+    // Invalidate every run view before the server reset travels. The lab event
+    // also reaches an Agent on the phone layout, whose menu has no own bridge.
+    window.dispatchEvent(new CustomEvent("pfo:reset"));
+    window.dispatchEvent(new CustomEvent("lab:top-menu-reset"));
+    resetRequest.current = fetch("/api/reset", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })
+      .catch(() => null)
+      .finally(() => { resetRequest.current = null; });
+    return resetRequest.current;
+  }, []);
 
   useEffect(() => {
     const onKey = (e) => {
@@ -198,7 +204,7 @@ export default function App() {
   const scenarioChoices = [...(data?.scenarios || []).filter((s) => !s.group), ...((data?.scenarios || []).some((s) => s.group === "Two tokens (actor)") ? [actorGroup(activeScenario?.actorOutcome)] : [])];
   return (
     <div className="app">
-      <header className="shell-bar" onClickCapture={resetAgentOnEvent}>
+      <header className="shell-bar">
         <div className="shell-brand">
           <span className="brand-mark" aria-hidden="true">
             ◆
@@ -233,7 +239,7 @@ export default function App() {
       </header>
       <div className="accent-rule" aria-hidden="true" />
       <main id="agent-evidence-main" aria-label="Agent and Evidence" hidden={currentTab !== "agent"}>
-        {info.data && modeKnown ? <AgentEvidence catalog={data || { scenarios: [] }} source={source} onRan={ran} onReset={() => ran(undefined)} onActivate={() => setTab("agent")} /> : <section className="card" aria-live="polite">Loading the lab…</section>}
+        {info.data && modeKnown ? <AgentEvidence catalog={data || { scenarios: [] }} source={source} onRan={ran} onReset={reset} onActivate={() => setTab("agent")} /> : <section className="card" aria-live="polite">Loading the lab…</section>}
         <section className="card" data-testid="agent-issues">
           <details><summary>Issues and what Privilege does</summary><IssuesPanel issues={(data && data.issues) || []} does={(data && data.does) || []} cant={(data && data.cant) || []} /></details>
         </section>

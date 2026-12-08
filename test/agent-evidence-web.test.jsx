@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, cleanup, act } from "@testing-library/react";
 import React from "react";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -95,6 +95,45 @@ describe("Agent + Evidence deterministic landing", () => {
     fireEvent.click(screen.getByTestId("sheet-reset"));
     expect(heard).toHaveBeenCalledTimes(1);
     window.removeEventListener("lab:top-menu-reset", heard);
+  });
+
+  it("Reset clears a Teaching + logs run when the Agent has no turns", async () => {
+    const calls = api();
+    render(<App />);
+    await screen.findByTestId("wtt-select");
+    fireEvent.click(screen.getByTestId("tab-teaching"));
+    await screen.findByTestId("flow-sim");
+    expect(screen.queryByTestId("turn")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "OBO happy path (read tier)" }));
+    await waitFor(() => expect(screen.getByTestId("run-result").textContent).toContain("HTTP 200"), { timeout: 6000 });
+    fireEvent.click(screen.getByTestId("reset"));
+    await waitFor(() => expect(screen.queryByTestId("run-result")).toBeNull());
+    expect(calls.filter((c) => c.path === "/api/reset")).toHaveLength(1);
+    expect(screen.queryByTestId("turn")).toBeNull();
+  });
+
+  it("Reset clears an in-flight Teaching + logs run and keeps its delayed result stale", async () => {
+    const calls = api();
+    let respond;
+    const reply = global.fetch;
+    global.fetch = (path, opts) => path === "/api/run"
+      ? new Promise((resolve) => { respond = () => resolve({ ok: true, status: 200, json: () => Promise.resolve({ id: "late", ok: true, http: 200, hops: [] }) }); })
+      : reply(path, opts);
+    render(<App />);
+    await screen.findByTestId("wtt-select");
+    fireEvent.click(screen.getByTestId("tab-teaching"));
+    await screen.findByTestId("flow-sim");
+    expect(screen.queryByTestId("turn")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Speed"), { target: { value: "4" } });
+    fireEvent.click(screen.getByRole("button", { name: "OBO happy path (read tier)" }));
+    await waitFor(() => expect(respond).toBeTypeOf("function"));
+    fireEvent.click(screen.getByTestId("reset"));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Reset", exact: true }).disabled).toBe(false));
+    expect(screen.getByRole("button", { name: "Simulate" }).disabled).toBe(true); // Reset clears the selected scenario.
+    expect(calls.filter((c) => c.path === "/api/reset")).toHaveLength(1);
+    await act(async () => { respond(); });
+    expect(screen.queryByTestId("run-result")).toBeNull();
+    expect(screen.queryByTestId("turn")).toBeNull();
   });
 
   it("Story starts on Agent + Evidence, and the raw Real frame tour is a separate teaching view", async () => {
