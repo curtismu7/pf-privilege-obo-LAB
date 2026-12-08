@@ -22,9 +22,12 @@ garbage-actor refusal. It is not a UI-standard conversion.
   `tools/list`, then `whoami`. It displays issued claims and headers in its frames.
 - The existing refusal control keeps its one-token behaviour for older shapes. For
   the actor shape it sends the valid subject plus a garbage actor: HTTP 502 with
-  `error=upstream_error` is the expected refusal and no backend response for that
-  control is displayed. The normal valid run completes successfully first.
-- Mock exposes the three labelled outcomes and corresponding claims. Mock traces
+  the exact plain-text body `backend token exchange failed` is the expected refusal
+  and no backend response for that control is displayed. Every other 502 remains an
+  error. The normal valid run completes successfully first.
+- Mock exposes the three labelled outcomes and corresponding claims. Its simulated
+  garbage-actor gateway trace uses the same plain-text 502 as the observed live
+  response. Mock traces
   and run records are computed simulations, never product-log evidence. Raw mock
   tokens never appear in run records.
 - Page and docs distinguish subject from actor and say that the same PingFederate
@@ -61,6 +64,18 @@ release changes. An independent Claude PR review remains required in addition to
 this session's independent subagent; neither is approval to merge.
 
 ## Verification notes
+
+The Claude live check on `975ab9e` passed the Agent-side, Gateway OBO, and valid
+actor shapes through `whoami`. It exposed that this lab's original garbage-actor
+fixture invented a JSON error; the real v1.261204 gateway on `lab-obo-pf` returned
+502, `text/plain; charset=utf-8`, and `backend token exchange failed`. The fixture
+was changed first and the old parser produced `run.ok=false`; the exact-text
+correction and a different-502 regression now pass. Three other defensive inputs
+are synthetic, not claimed live replies: actor-issuance 400/`invalid_client`, an
+issuance body without `access_token`, and actor-control 401/403 `forbidden`.
+Success envelopes and backend wrappers are representative shapes from the
+handoff/Postman contract, not byte-for-byte captures; the collection has no saved
+response examples. These tests remain fully stubbed, never live calls by an agent.
 
 The first contract run failed to import because the fresh worktree had no
 `node_modules`; Air fallback was required when `air-test` exited 3 because the Air

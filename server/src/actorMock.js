@@ -17,7 +17,7 @@ export function runActorMock({ scenario, config, summarizeToken }) {
   const hops = [{ stage: "actor-grant", ok: true, info: true, control: garbage, reason: garbage ? "Control: no PingFederate actor was issued; the deliberately malformed actor goes straight to the simulated exchange" : actorToken ? "Simulated: the same PingFederate client issued a client-credentials actor token; this is an issuance, not a decision" : "No actor token is sent" }];
   let backend = null;
   if (garbageReason) {
-    hops.push({ stage: "actor-exchange", ok: false, reason: `Gateway HTTP 502 upstream_error: the simulated PingFederate exchange received X-Actor-Token as actor_token and refused ${garbageReason}. The gateway did not validate it; the backend is not called.` });
+    hops.push({ stage: "actor-exchange", ok: false, reason: `Gateway HTTP 502 backend token exchange failed: the simulated PingFederate exchange received X-Actor-Token as actor_token and refused ${garbageReason}. The gateway did not validate it; the backend is not called.` });
   } else {
     const actor = { sub: actorToken ? actorClaims.sub : actorSubject(config), act: { sub: agent } };
     const exchanged = pf.mintOboToken({ user: "priya.nair", agent: actor.sub, clientId, audience: "mock-backend-audience", scope: "mcp whoami:read", issuer, actor: agent });

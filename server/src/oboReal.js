@@ -405,7 +405,7 @@ export async function runReal(cfg, { shape, refusal = false, deadlineMs = RUN_DE
       const challenge = challengeOf(r.headers);
       let body = null;
       try { body = JSON.parse(r.text); } catch { body = null; }
-      const expectedActor502 = shape === "actor" && r.status === 502 && body?.error === "upstream_error" && /Failed to exchange delegation token/.test(String(body.error_description || ""));
+      const expectedActor502 = shape === "actor" && r.status === 502 && r.text === "backend token exchange failed";
       const refused = r.status === 401 || r.status === 403 || expectedActor502;
       const controlSummary = expectedActor502 ? "Refused: HTTP 502. PingFederate refused the garbage actor during the gateway's exchange; the gateway did not validate the actor token. The backend was not called."
         : shape === "actor" && refused ? `Refused: HTTP ${r.status}. This direct gateway refusal is not the expected PingFederate actor-exchange HTTP 502.`
@@ -413,7 +413,7 @@ export async function runReal(cfg, { shape, refusal = false, deadlineMs = RUN_DE
       return {
         state: refused ? "refused" : "error",
         summary: refused ? controlSummary : `Expected a refusal but the door answered ${r.status}.`,
-        request, response: { status: r.status, challenge, error: body ? { error: body.error ?? null, error_description: body.error_description ?? null } : null }, spec: shape === "actor" ? SPEC.actor : SPEC.refused,
+        request, response: { status: r.status, challenge, error: body ? { error: body.error ?? null, error_description: body.error_description ?? null } : scrub(r.text).slice(0, 200) || null }, spec: shape === "actor" ? SPEC.actor : SPEC.refused,
       };
     });
   }

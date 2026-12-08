@@ -88,7 +88,7 @@ before(async () => {
       const rpc = JSON.parse(body);
       if (url.pathname === "/gw/mcp" && (req.headers["x-actor-token"] || "").startsWith("Bearer ")) {
         const record = { authorization: req.headers.authorization, actor: req.headers["x-actor-token"], actorType: req.headers["x-actor-token-type"], body };
-        if (req.headers["x-actor-token"] === `Bearer ${MADE_UP_TOKEN}` && minted.has(bearer)) return knob.actorControlStatus ? reply(res, knob.actorControlStatus, { error: "forbidden" }, { "www-authenticate": 'Bearer realm="stub"' }) : reply(res, 502, { error: "upstream_error", error_description: "PFO-10012: Failed to exchange delegation token. Please check logs." });
+        if (req.headers["x-actor-token"] === `Bearer ${MADE_UP_TOKEN}` && minted.has(bearer)) return knob.actorControlStatus ? reply(res, knob.actorControlStatus, { error: "forbidden" }, { "www-authenticate": 'Bearer realm="stub"' }) : reply(res, 502, "backend token exchange failed", { "content-type": "text/plain; charset=utf-8" });
         if (rpc.method === "tools/list") actorToolsPosts.push(record);
         if (rpc.method === "tools/call") actorWhoamiPosts.push(record);
       }
@@ -266,7 +266,7 @@ test("two-token actor run with the garbage control: gateway 502 is the refusal, 
   assert.deepEqual(run.frames.map((f) => f.state), ["ok", "ok", "ok", "ok", "ok", "refused"]);
   const refusalFrame = run.frames.at(-1);
   assert.equal(refusalFrame.response.status, 502);
-  assert.match(refusalFrame.response.error.error_description, /PFO-10012/);
+  assert.equal(refusalFrame.response.error, "backend token exchange failed");
   assert.equal(refusalFrame.request.params.find((p) => p.name === "Authorization").value, `Bearer ${run.frames[1].token.raw}`);
   assert.equal(refusalFrame.request.params.find((p) => p.name === "X-Actor-Token").value, `Bearer ${MADE_UP_TOKEN}`);
   assert.equal(refusalFrame.request.params.find((p) => p.name === "X-Actor-Token-Type").value, "urn:ietf:params:oauth:token-type:access_token");
@@ -287,6 +287,16 @@ test("a 401 or 403 during the actor control reports its actual refusal, not a Pi
     assert.equal(control.summary, `Refused: HTTP ${status}. This direct gateway refusal is not the expected PingFederate actor-exchange HTTP 502.`);
     assert.equal(actorWhoamiPosts.length, 1);
   }
+});
+
+test("any other actor-control 502 stays an error, not the live-shaped expected refusal", async () => {
+  knob.actorControlStatus = 502;
+  const run = await runReal(cfg(), { shape: "actor", refusal: true });
+  assert.equal(run.ok, false);
+  const control = run.frames.at(-1);
+  assert.equal(control.state, "error");
+  assert.equal(control.summary, "Expected a refusal but the door answered 502.");
+  assert.deepEqual(control.response.error, { error: "forbidden", error_description: null });
 });
 
 test("a failed actor grant stops the run and never sends either actor header", async () => {
