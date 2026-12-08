@@ -41,6 +41,11 @@ describe("FlowSim reset semantics", () => {
     expect(actorSrc).toMatch(/"mobile":\s*\{[\s\S]*?"x": 0,\s*"y": 0/);
     expect(actorSrc).toContain('"shortLabel"');
     expect(flowSrc).toMatch(/data: \{ shortLabel: e\.shortLabel, compact \}/);
+    // Fit-view clamps the tall chain to 0.5, 197.5px off the 275px canvas: keep this known layout at 1x.
+    expect(flowSrc).toMatch(/key=\{compact \? "actor-compact" : actorFlow \? "actor-wide" : "studio"\}/);
+    expect(flowSrc).toMatch(/fitView=\{!compact\}/);
+    expect(flowSrc).toMatch(/defaultViewport=\{compact \? \{ x: 7, y: 70, zoom: 1 \}/);
+    expect(flowSrc).toMatch(/minZoom=\{compact \? 1 : 0\.5\}/);
     expect(flowSrc).toMatch(/sourcePosition: diagram === actorStudio \? \(compact \? Position\.Bottom : Position\.Right\) : undefined/);
     expect(flowSrc).toMatch(/targetPosition: diagram === actorStudio \? \(compact \? Position\.Top : Position\.Left\) : undefined/);
     expect(flowSrc).toMatch(/!\[x, y\]\.every\(Number\.isFinite\)/);

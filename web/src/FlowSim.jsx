@@ -224,6 +224,7 @@ export default function FlowSim({ catalog, activeScenario, onActorOutcome, onSce
       </div>
       <div className={`flow-canvas${actorFlow ? " flow-canvas--actor" : ""}`} style={{ height: compact ? 1180 : actorFlow ? 540 : 520 }}>
         <ReactFlow
+          key={compact ? "actor-compact" : actorFlow ? "actor-wide" : "studio"}
           nodes={nodes}
           edges={edges}
           onNodesChange={onNodesChange}
@@ -231,7 +232,9 @@ export default function FlowSim({ catalog, activeScenario, onActorOutcome, onSce
           nodesDraggable
           edgeTypes={{ actor: StudioEdgeLabel }}
           nodesConnectable={false}
-          fitView
+          fitView={!compact}
+          defaultViewport={compact ? { x: 7, y: 70, zoom: 1 } : { x: 0, y: 0, zoom: 1 }}
+          minZoom={compact ? 1 : 0.5}
           proOptions={{ hideAttribution: true }}
         >
           <Background />

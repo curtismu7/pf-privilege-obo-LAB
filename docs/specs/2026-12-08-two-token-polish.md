@@ -1,6 +1,8 @@
 # Two-token Mock polish spec
 
-**Status:** agreed (owner requested the three fixes)  **Owner:** lab owner
+**Status:** agreed (owner requested the three fixes; 2026-12-08 follow-up reproduced the empty 375 px actor viewport)  **Owner:** lab owner
+
+**Follow-up acceptance:** correct the bad initial/clamped mobile viewport with the smallest lab-owned change. At 375×812 and 1600 px, every node must lie inside `.react-flow` on first load, after Simulate, after Reset, and on resize in both directions, measured without first clicking Fit view. Inspect element screenshots and rerun the full gate.
 
 ## Goal
 Make the Two tokens (actor) Mock diagram readable on desktop and mobile, stop normal unconfigured Mock from presenting a live-check 409 as an error, and replace the obsolete OBO-unproven issue with the verified result. Preserve the merged two-token behavior and controls.
