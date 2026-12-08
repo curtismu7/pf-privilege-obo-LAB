@@ -5,6 +5,16 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import AgentEvidence from "../web/src/AgentEvidence.jsx";
 import App from "../web/src/App.jsx";
+import { buildRealEvidence } from "../server/src/evidenceHops.js";
+import { outcomeOf } from "../web/src/RealRunRecord.jsx";
+import { graphWithRunHops } from "../web/src/agent-run/TopologyView.jsx";
+import { stepsOf } from "../web/src/agent-run/flowSteps.js";
+import { runToJson } from "../web/src/agent-run/runFile.js";
+// Vite turns import.meta.url into a browser URL; the real server projection reads its catalog only for optional validation.
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal();
+  return { ...actual, readFileSync: (path, encoding) => String(path).endsWith("hop-catalog.json") ? "[]" : actual.readFileSync(path, encoding) };
+});
 
 const scenarios = [
   { id: "happy-read", label: "OBO happy path (read tier)", tool: "ListIndexTool", scope: "mcp", expect: "allow" },
@@ -23,6 +33,122 @@ function api(run = { id: "r1", scenario: "happy-read", ok: true, http: 200, hops
   };
   return calls;
 }
+
+describe("Real Evidence secrecy and inferred backend token", () => {
+  const secrets = { subject: "SYNTHETIC_ORIGINAL_SUBJECT_MUST_NOT_SERIALIZE", actor: "SYNTHETIC_ORIGINAL_ACTOR_MUST_NOT_SERIALIZE", password: "SYNTHETIC_PASSWORD_MUST_NOT_SERIALIZE" };
+  const realRun = (shape) => {
+    const who = { n: 1, id: "whoami", state: "ok", summary: "Backend observed it", backend: { subject: "backend-person", actor: { sub: "backend-agent" }, audience: "https://backend.example", scope: "whoami:read", issuer: "https://pf.example", clientId: "backend-client" }, response: { status: 200 } };
+    // A hostile legacy response, passed through the real server's projection. The browser is not its secrecy boundary.
+    const frames = shape === "agent" ? [
+      { n: 1, id: "signin", state: "ok", summary: "Signed in", token: { raw: secrets.subject, claims: { sub: "original-subject" } }, request: { params: [{ name: "password", value: secrets.password }] } },
+      { n: 2, id: "door", state: "ok", summary: "Accepted", request: { headers: { Authorization: `Bearer ${secrets.subject}` } } },
+    ] : [who];
+    return { id: `safe-${shape}`, shape, ok: true, frames, evidenceHops: buildRealEvidence({ shape, frames }) };
+  };
+  const setup = (shape, run) => {
+    global.fetch = (path) => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(path === "/api/real/obo/run" ? run : {}) });
+    render(<AgentEvidence catalog={{ scenarios }} source="real" />);
+    fireEvent.change(screen.getByRole("combobox", { name: "All prompts" }), { target: { value: `real-${shape}` } });
+  };
+  it("gateway has exactly one backend-only New-token card; Save run cannot serialize original tokens or decodes", async () => {
+    const run = realRun("gateway");
+    setup("gateway", run);
+    await screen.findByText(/New token \(backend claims only\)/);
+    expect(screen.getByTestId("verdict-banner")).toHaveTextContent("ALLOWED");
+    fireEvent.click(screen.getByTestId("evtab-tokens"));
+    await waitFor(() => expect(screen.getAllByTestId(/^token-card-/)).toHaveLength(1));
+    expect(screen.getByTestId("token-card-1")).toHaveTextContent("New token");
+    expect(screen.getByTestId("token-card-1")).toHaveTextContent("lab never held the new token");
+    expect(screen.queryByText("original-subject")).toBeNull();
+    expect(screen.getByTestId("token-card-1")).toHaveTextContent("Token lifetime not reported");
+    expect(screen.getByTestId("tokens-detail")).not.toHaveTextContent("decoded header");
+    fireEvent.click(screen.getByTestId("tokens-claims-raw"));
+    expect(screen.getByTestId("tokens-claims-box")).toHaveAttribute("data-view", "raw");
+    const saved = runToJson({ turns: [], hops: run.evidenceHops });
+    for (const secret of Object.values(secrets)) expect(saved).not.toContain(secret);
+    expect(saved).not.toContain("original-subject");
+    expect(JSON.parse(saved).hops.filter((h) => h.title === "New token (backend claims only)")).toHaveLength(1);
+  });
+  it("renders an expected actor 502 as CONTROL completed in Run record, retaining its actual HTTP status", async () => {
+    const run = realRun("actor");
+    const genuineFailure = buildRealEvidence({ shape: "actor", frames: [{ n: 1, id: "door", state: "error", request: { method: "POST", url: "https://gateway.example/mcp" }, response: { status: 502 } }] });
+    expect(genuineFailure[0].verdict).toBe("error");
+    expect(outcomeOf(genuineFailure[0], genuineFailure)).toEqual(["Failed", "bad"]);
+    const controlFrame = { n: 6, id: "refused", state: "refused", controlCompleted: true, title: "CONTROL: made-up actor", summary: "Expected refusal", request: { method: "POST", url: "https://gateway.example/mcp", params: [{ name: "X-Actor-Token", value: "<hidden>" }] }, response: { status: 502, error: null } };
+    run.frames.push(controlFrame);
+    run.evidenceHops = buildRealEvidence({ shape: "actor", frames: run.frames });
+    setup("actor", run);
+    await waitFor(() => expect(screen.getByTestId("evidence-count").textContent).toBe(`${run.evidenceHops.length} of ${run.evidenceHops.length} hops`));
+    fireEvent.click(screen.getByTestId("toggle-run-record"));
+    const row = screen.getByTestId(`rr-row-${run.evidenceHops.length}`);
+    expect(run.evidenceHops.at(-1).fact).toBe("control completed");
+    expect(row.querySelector(".rr__out")).toHaveTextContent("CONTROL completed");
+    expect(row.querySelector(".rr__out")).toHaveAttribute("data-state", "ok");
+    expect(row).toHaveTextContent("→ 502");
+    expect(row).not.toHaveTextContent("Failed");
+    expect(screen.getByTestId("now-line")).toHaveTextContent("including its deliberate CONTROL refusal");
+  });
+
+  it("a single-character opaque original leaves CONTROL metadata, Agent wording and Run record in agreement", async () => {
+    const run = realRun("actor");
+    run.ok = true;
+    run.frames.push({ n: 6, id: "refused", state: "refused", controlCompleted: true, title: "CONTROL: valid subject with a made-up actor token", summary: "Refused: HTTP 502. PingFederate refused the garbage actor during the gateway's exchange; the gateway did not validate the actor token. The backend was not called.", request: { method: "POST", url: "https://gateway.example/mcp" }, response: { status: 502, error: null } });
+    run.evidenceHops = buildRealEvidence(run);
+    setup("actor", run);
+    await waitFor(() => expect(screen.getByTestId("evidence-count").textContent).toBe(`${run.evidenceHops.length} of ${run.evidenceHops.length} hops`));
+    expect(screen.getByTestId("now-line")).toHaveTextContent("including its deliberate CONTROL refusal");
+    fireEvent.click(screen.getByTestId("toggle-run-record"));
+    const row = screen.getByTestId(`rr-row-${run.evidenceHops.length}`);
+    expect(row).toHaveTextContent("CONTROL completed");
+    expect(row).toHaveTextContent("→ 502");
+    expect(run.evidenceHops.at(-1)).toMatchObject({ verdict: "ok", fact: "control completed" });
+  });
+
+  it("a direct actor 401 refusal remains CONTROL but never reads as a completed run", async () => {
+    const run = realRun("actor");
+    run.ok = false;
+    run.frames.push({ n: 6, id: "refused", state: "refused", controlCompleted: false, title: "CONTROL: valid subject with a made-up actor token", summary: "Direct 401, not the expected exchange 502", request: { method: "POST", url: "https://gateway.example/mcp" }, response: { status: 401, error: "unauthorized" } });
+    run.evidenceHops = buildRealEvidence(run);
+    setup("actor", run);
+    await waitFor(() => expect(screen.getByTestId("evidence-count").textContent).toBe(`${run.evidenceHops.length} of ${run.evidenceHops.length} hops`));
+    expect(screen.getByTestId("now-line")).not.toHaveTextContent("Run completed");
+    expect(screen.getByTestId("now-line")).not.toHaveTextContent("deliberate CONTROL refusal");
+    fireEvent.click(screen.getByTestId("toggle-run-record"));
+    const row = screen.getByTestId(`rr-row-${run.evidenceHops.length}`);
+    expect(row).toHaveTextContent("unexpected refusal");
+    expect(row).toHaveTextContent("→ 401");
+    expect(row.querySelector(".rr__out")).toHaveTextContent("Refused");
+    expect(row).not.toHaveTextContent("CONTROL completed");
+  });
+
+  it("two-token runs get one New token; Agent-side none; diagrams name inferred hops and a CONTROL is not a hold", async () => {
+    for (const shape of ["actor", "agent"]) {
+      const run = realRun(shape);
+      cleanup(); setup(shape, run);
+      await screen.findByTestId("evidence-count");
+      await waitFor(() => expect(screen.getByTestId("evidence-count").textContent).toBe(`${run.evidenceHops.length} of ${run.evidenceHops.length} hops`));
+      expect(screen.getByTestId("now-line")).toHaveAttribute("data-state", "done");
+      expect(screen.getByTestId("now-line")).toHaveTextContent("Run completed.");
+      expect(screen.getByTestId("now-line")).not.toHaveTextContent("including its deliberate CONTROL refusal");
+      fireEvent.click(screen.getByTestId("evtab-tokens"));
+      expect(screen.queryAllByTestId(/^token-card-/)).toHaveLength(shape === "actor" ? 1 : 0);
+      if (shape === "agent") await waitFor(() => expect(screen.getByTestId("tokens-empty")).toHaveTextContent("no new token comes from the gateway"));
+    }
+    const run = realRun("gateway");
+    cleanup(); setup("gateway", run);
+    await screen.findByText(/New token \(backend claims only\)/);
+    expect(screen.getByTestId("evpanel").textContent).toContain("inferred");
+    const source = JSON.stringify(run.evidenceHops);
+    expect(source).not.toContain(secrets.subject);
+    const whoami = run.evidenceHops.find((hop) => hop.basis === "backend whoami reply observed; no token decode");
+    expect(stepsOf(run.evidenceHops)).toContain(whoami, "Flow retains the observed whoami interaction");
+    expect(graphWithRunHops(null, run.evidenceHops)).toBeNull();
+    expect(run.evidenceHops.filter((hop) => hop.from !== hop.to && hop.verdict !== "skip")).toContain(whoami, "Topology retains it too");
+    const inferred = run.evidenceHops.find((hop) => hop.title === "Gateway → PingFederate: inferred exchange");
+    expect(inferred.request).toEqual({});
+    expect(inferred.note).toContain("no gateway exchange request, reply");
+  });
+});
 
 beforeEach(() => { localStorage.clear(); });
 afterEach(() => cleanup());

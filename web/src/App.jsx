@@ -27,7 +27,7 @@ export const STORY_PREFIX = "pfo";
 // The Real-or-mock modal (shared mode-modal) replaces the long simulation text; it stays off while Story is on.
 const MODE_LINES = {
   mock: "This lab is fully simulated: mock PingFederate, Privilege gateway and MCP backend run in-process, and every token is mock and labelled. Nothing leaves this machine; the configuration, refusals and log lines mirror what we measured on a real PingFederate-to-Privilege setup.",
-  real: "Live calls to your own PingFederate and Privilege gateway: a real sign-in as the person in this lab's .env, a real token exchange and a real door call. Tokens are shown in full (it is a demo); passwords and client secrets are never shown. What Privilege checked is inferred from accepted or refused, not reported by the gateway.",
+  real: "Live calls to your own PingFederate and Privilege gateway: a real sign-in as the person in this lab's .env, a real token exchange and a real door call. Original subject and actor token values and decodes never reach the browser; only backend whoami claims describe the gateway's new token. Passwords and client secrets are never shown. What Privilege checked is inferred from accepted or refused, not reported by the gateway.",
 };
 
 // If the Story chunk cannot load (the lab was rebuilt, a stale file name, the network) the page must survive: Demo mode is never taken down by Story.
@@ -285,7 +285,7 @@ export default function App() {
       </main>
       <footer className="app-footer">
         {source === "real"
-          ? "Demo tier · Real mode: live calls to your own tenant · demo tokens shown in full, secrets never"
+          ? "Demo tier · Real mode: live calls to your own tenant · original tokens and decodes stay server-side"
           : "Demo tier · everything simulated · mock tokens labelled · raw token bodies stay server-side"}
       </footer>
 

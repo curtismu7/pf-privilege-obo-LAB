@@ -19,6 +19,9 @@ function forbiddenHostHits(text) {
   }
   return hits;
 }
+// The public product console is required user guidance, not a tenant identifier.
+// Keep every other pingone.com spelling forbidden, including environment hosts.
+const PUBLIC_CONSOLE = "https://console.privilege." + "pingone.com";
 const FORBIDDEN = [
   /pingone\.com(?!\.invalid)/,
   /procyon\.ai(?!\.invalid)/,
@@ -55,7 +58,7 @@ for (const file of walk(root)) {
   files++;
   // The vendored family stylesheet is canonical and shared; its comments name
   // other projects by design. Drift is caught separately by check-css/vendored sha.
-  const text = readFileSync(file, "utf8");
+  const text = readFileSync(file, "utf8").split(PUBLIC_CONSOLE).join("");
   if (VENDORED_ALLOWED.has(file.split("/").pop()) || file.endsWith("repo-checks.mjs") || file.endsWith("check-new-kit-pins.mjs") || NEW_PINNED_KIT_DIRS.some((dir) => file.startsWith(join(root, dir)))) continue;
   const hostHits = forbiddenHostHits(text);
   if (hostHits.length) failures.push(`${file}: non-proxy ping-devops.com host(s): ${[...new Set(hostHits)].join(", ")}`);

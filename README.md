@@ -64,7 +64,7 @@ Mock / Real toggle in the header.
 - **Mock** (default): the simulated chain above. Everything runs in-process against `.example` hosts; nothing leaves the
   machine. Mock tokens are labelled (`mock: true`).
 - **Real**: one live on-behalf-of run against your own tenant, shown as numbered frames (open one for what was sent,
-  what came back, the decoded token and the spec notes on **Teaching + logs**). It is available only when this lab's own `.env` is filled in
+  what came back, hidden original credentials, backend whoami claims and the spec notes on **Raw Real frames**). It is available only when this lab's own `.env` is filled in
   (copy `.env.example`); otherwise Real is disabled with a reason and `POST /api/mode {"source":"real"}` answers 409.
   - **Agent-side (Pass Agent Token):** sign in as a person (PingFederate pi.flow), the agent makes the RFC 8693 exchange,
     the token goes to the Privilege door, which lists tools. Optionally a made-up token is refused.
@@ -72,7 +72,7 @@ Mock / Real toggle in the header.
     backend reports the claims it received (subject, audience, the nested `act` chain).
   - **Two tokens (actor):** reuses the Gateway OBO door and settings. After the normal sign-in and agent exchange, the agent client makes a separate `client_credentials` grant with `resource=<gateway door>` and `scope=mcp`. `tools/list` and then `whoami` carry `Authorization: Bearer <agent token>`, `X-Actor-Token: Bearer <actor token>` and `X-Actor-Token-Type: urn:ietf:params:oauth:token-type:access_token`. The garbage-actor control reuses a valid subject; HTTP 502 is its expected refusal and ends that control without `whoami`.
   - Real reaches only the hosts named in the settings (the PingFederate issuer and the door hosts; the netguard allows exactly those, and Mock takes them away again).
-    Tokens are shown in full (this is a demo; the family shows tokens raw) next to their decoded claims. Client secrets
+    Original subject and actor token values, hashes, lengths, lifetimes and decodes stay server-side. Parameter and header names remain, with credential values hidden before serialization. Gateway shapes show one New-token card populated only from backend `whoami` claims; Agent-side explicitly has no replacement-token card. Client secrets
     and the person's password are write-only: never returned, shown or logged. Actor issuance is `info`, not an allow decision; gateway replies are `response` rows rather than product-log evidence.
     What Privilege checked is not reported as if the gateway said it: a real gateway returns no
     per-check detail, so the door frame says accepted or refused and labels the checks inferred.

@@ -31,6 +31,7 @@ function finish(raw, { mock, extra = {}, tokens = mock ? "raw" : "redact" } = {}
   out.label = mock ? out.label : redactRealText(out.label);
   out.note = mock ? out.note : redactRealText(out.note);
   out.narrative = mock ? out.narrative : redactRealText(out.narrative);
+  if (raw.fact) out.fact = raw.fact;
   out.schema = "demo-hop/1";
   return out;
 }
@@ -94,26 +95,83 @@ export function buildMockEvidence(run, { validate = false } = {}) {
 }
 
 const realVerdict = (frame) => frame.state === "skipped" ? "skip" : frame.state === "refused" ? "deny" : frame.state === "error" ? "error" : "ok";
+const hiddenParams = new Set(["subject_token", "actor_token", "access_token", "id_token", "authorization", "x-actor-token", "dpop", "assertion", "client_assertion", "client_authentication"]);
+const secretParameter = (name) => /authorization|cookie|secret|password|passwd|apikey|privatekey|accesskey|codeverifier|clientassertion/i.test(String(name).replace(/[^A-Za-z0-9]/g, ""));
+// Evidence is its own boundary, including for a legacy or hostile fixture.
+// Keep only the fields this lab's frame contract uses, and recognize a secret by
+// the sibling parameter name rather than expecting the shared redactor to infer it.
+function safeRealRequest(request = {}) {
+  const out = {};
+  if (typeof request.method === "string") out.method = redactRealText(request.method);
+  if (typeof request.url === "string") out.url = redactRealText(request.url);
+  if (Array.isArray(request.params)) out.params = request.params.map((p) => ({
+    name: redactRealText(String(p?.name ?? "")),
+    value: hiddenParams.has(String(p?.name).toLowerCase()) || secretParameter(p?.name) ? "<hidden>" : redactRealText(p?.value == null ? "" : String(p.value)),
+  }));
+  if (request.headers) out.headers = Object.fromEntries(Object.entries(request.headers).map(([key, value]) => [redactRealText(key), hiddenParams.has(key.toLowerCase()) || secretParameter(key) ? "<hidden>" : redactRealText(value)]));
+  return out;
+}
+
+function safeRealResponse(response = {}) {
+  const out = {};
+  if (Number.isInteger(response.status)) out.status = response.status;
+  for (const key of ["error", "tools", "inferred"]) {
+    if (response[key] !== undefined) out[key] = JSON.parse(redactRealText(JSON.stringify(response[key])));
+  }
+  if (response.challenge && typeof response.challenge === "object") {
+    const challenge = { present: response.challenge.present === true };
+    if (typeof response.challenge.scheme === "string") challenge.scheme = redactRealText(response.challenge.scheme);
+    const params = {};
+    for (const [name, value] of Object.entries(response.challenge.params || {})) params[redactRealText(name)] = redactRealText(value);
+    challenge.params = params;
+    out.challenge = challenge;
+  }
+  return out;
+}
 
 export function buildRealEvidence(run, { validate = false } = {}) {
-  return (run.frames || []).map((frame, n) => {
+  const raw = [];
+  for (const frame of run.frames || []) {
     const verdict = realVerdict(frame);
-    const token = frame.token ? { hash: frame.token.hash, kind: frame.token.kind, length: frame.token.length, lifetimeSec: frame.token.lifetimeSec, claims: frame.token.claims } : null;
-    const response = { ...(frame.response || {}) };
-    if (token) response.body = { token: { ...token, raw: "***redacted***" } };
-    else if (frame.backend) response.body = { backend: frame.backend };
+    const control = frame.id === "refused";
+    const controlCompleted = Boolean(control && frame.state === "refused" && frame.controlCompleted === true);
+    const basis = verdict === "skip" ? "not run" : control ? "control reply observed" : frame.id === "whoami" ? "backend whoami reply observed; no token decode" : "reply observed";
+    const response = safeRealResponse(frame.response);
+    // Deliberately do not copy an original token object, even a legacy raw one.
+    if (frame.backend) response.body = { backend: frame.backend };
     const kind = frame.id === "signin" ? "sign-in" : frame.id === "exchange" ? "token-exchange" : frame.id === "actor-grant" ? "actor-token" : frame.id === "whoami" ? "tool-call" : "tools-list";
-    const from = kind === "tool-call" ? "bff" : "bff";
-    const to = ["sign-in", "token-exchange", "actor-token"].includes(kind) ? "idp" : "privilege";
-    const note = [verdict === "skip" ? "This frame was not reached; no check is claimed." : frame.title, frame.summary, frame.inferred ? "Inferred, not reported. Issuer, audience and claims checks are inferred, not reported." : null].filter(Boolean).join(" ");
-    const request = { ...(frame.request || {}) };
-    if (Array.isArray(request.params)) request.params = request.params.map((param) => ["subject_token", "actor_token", "Authorization", "X-Actor-Token"].includes(param.name) ? { ...param, value: "[redacted]" } : param);
-    if (request.headers) request.headers = Object.fromEntries(Object.entries(request.headers).map(([key, value]) => ["authorization", "x-actor-token"].includes(key.toLowerCase()) ? [key, "Bearer [redacted]"] : [key, value]));
-    const out = finish({ n: n + 1, kind, from, to, verdict, basis: verdict === "skip" ? "inferred" : "observed", note, request, response }, { mock: false });
+    const controlNote = verdict === "skip" ? "CONTROL NOT RUN: an earlier step did not complete; no control request or refusal occurred." : controlCompleted
+      ? `CONTROL: ${run.shape === "actor" ? "the made-up actor was deliberately refused during the gateway exchange; this control did not call whoami again." : "the made-up credential was deliberately refused."}`
+      : "CONTROL: this deliberate call received a refusal, but not the expected PingFederate actor-exchange HTTP 502. The expected control did not complete.";
+    const note = [control ? controlNote : frame.title, verdict === "skip" ? "This frame was not reached; no check is claimed." : null, frame.summary, frame.inferred ? "Inferred, not reported. Issuer, audience and claims checks are inferred, not reported." : null].filter(Boolean).join(" ");
+    raw.push({
+      kind, from: "bff", to: ["sign-in", "token-exchange", "actor-token"].includes(kind) ? "idp" : "privilege",
+      label: note,
+      verdict: control && controlCompleted ? "ok" : verdict, control, basis, note,
+      fact: controlCompleted ? "control completed" : undefined,
+      title: control ? verdict === "skip" ? "CONTROL not run: no made-up credential was sent" : controlCompleted ? `CONTROL: ${run.shape === "actor" ? "made-up actor refused; whoami not called" : "made-up credential refused"}` : "CONTROL: unexpected refusal; expected exchange control not completed" : undefined,
+      request: safeRealRequest(frame.request), response,
+    });
+    if (run.shape !== "agent" && frame.id === "whoami" && frame.state === "ok" && frame.backend) {
+      // Only backend-reported claims, never a newly decoded token or a lab-held value.
+      const claims = Object.fromEntries(Object.entries({ sub: frame.backend.subject, act: frame.backend.actor, aud: frame.backend.audience, scope: frame.backend.scope, iss: frame.backend.issuer, client_id: frame.backend.clientId }).filter(([, value]) => value != null));
+      const inferred = { status: 200, inferred: true };
+      raw.push({ kind: "token-exchange", from: "privilege", to: "idp", verdict: "ok", basis: "inferred; the observed whoami response implies the gateway exchange", note: "INFERRED, not observed: the gateway exchanged the original subject token at PingFederate. The lab has no gateway exchange request, reply or original-token decode.", title: "Gateway → PingFederate: inferred exchange", request: {}, response: inferred });
+      raw.push({ kind: "token-exchange", from: "idp", to: "privilege", verdict: "ok", basis: "inferred; claims observed by backend whoami, not by the lab holding this token", note: "INFERRED New token: PingFederate returned a replacement to the gateway. The lab never held the new token; only backend whoami claims are shown.", title: "New token (backend claims only)", tokenView: { role: "New token", note: "The lab never held the new token. These claims came from the backend's whoami response; the exchange itself is inferred." }, request: {}, response: { body: { claims }, ...inferred } });
+      raw.push({ kind: "tool-dispatched", from: "privilege", to: "mcp", verdict: "ok", basis: "inferred; the observed whoami response implies backend dispatch", note: "INFERRED, not observed: the gateway sent the new token to the backend. Only the backend's whoami answer is observed.", title: "New token → backend: inferred dispatch", request: {}, response: inferred });
+    }
+  }
+  if (run.shape === "agent") raw.push({ kind: "token-exchange", from: "privilege", to: "mcp", verdict: "skip", basis: "not run: Pass Agent Token mints no replacement", note: "Pass Agent Token: no new token comes from the gateway, so there is no additional token card or replacement-token/backend hop.", title: "No new token from the gateway", request: {}, response: {} });
+  const hops = raw.map((hop, n) => {
+    const out = finish({ ...hop, n: n + 1 }, { mock: false });
+    if (hop.title) out.title = hop.title;
+    if (hop.tokenView) out.tokenView = hop.tokenView;
+    if (hop.control) out.control = true;
     if (validate) {
       const problems = validateHop(out, catalog, { tokens: "redact" });
       if (problems.length) throw new Error(`Real Evidence projection: ${problems.join("; ")}`);
     }
     return out;
   });
+  return hops;
 }

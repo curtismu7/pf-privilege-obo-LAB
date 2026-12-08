@@ -6,6 +6,8 @@ import EvidenceColumn from "./agent-run/EvidenceColumn.jsx";
 import useRevealedHops from "./agent-run/useRevealedHops.js";
 import useChatResume from "./agent-run/useChatResume.js";
 import { nowOf } from "./agent-run/nowLine.js";
+import RealTokensView from "./RealTokensView.jsx";
+import Json from "./components/JsonPane.jsx";
 import { governanceOf } from "./agent-run/governance.js";
 import { matchPrompt, promptsFor } from "./promptRouter.js";
 
@@ -167,11 +169,16 @@ export default function AgentEvidence({ catalog, source = "mock", onRan, onReset
   const working = busy || live.playing;
   const status = busy ? "running" : current?.run?.ok === false ? "refused" : current ? "done" : "ready";
   const decision = current?.run && live.done ? { outcome: current.run.ok ? "PERMIT" : "DENY", text: current.prompt.text } : null;
+  const now = nowOf(live);
+  // An expected CONTROL refusal is completed evidence, not a stopped run. Keep
+  // the shared status line for every other outcome without changing its kit.
+  const completedControl = source === "real" && current?.run?.ok && live.done;
+  const agentNow = completedControl ? { ...now, state: "done", word: "Done", text: current.run.frames?.some((frame) => frame.id === "refused" && frame.state === "refused") ? "Run completed, including its deliberate CONTROL refusal." : "Run completed." } : now;
   const agent = (
     <AgentColumn
       agent={{ initials: "PF", name: "On-behalf-of agent", actingFor: "the person in the selected PingFederate flow" }}
       status={status}
-      now={nowOf(live)}
+      now={agentNow}
       turns={turns.map((t) => t.working && t.id === current?.id ? { ...t, steps: live.shown, hops: current?.hops || [] } : t)}
       live={live}
       starter={{ title: "Choose an OBO flow", blurb: "Every flow is deterministic. Pick All prompts to run one, or copy its exact label into the composer. Real choices include their deliberate refused control." }}
@@ -192,13 +199,17 @@ export default function AgentEvidence({ catalog, source = "mock", onRan, onReset
       working={working}
       runKey={current?.id}
       onReplay={live.replay}
+      JsonView={Json}
+      viewContent={source === "real" && live.shown.length ? { tokens: <RealTokensView shown={live.shown} /> } : {}}
+      lead={source === "real" ? <p className="hint">Real original subject and actor tokens stay server-side. Sequence, Movie reel, Topology and Flow distinguish observed replies from inferred gateway exchange and dispatch hops.</p> : undefined}
       onSkip={live.skip}
       saveTurns={turns.filter((t) => t.runId === current?.run?.id)}
       real={source === "real"}
+      noViewText={source === "real" ? "The selected gateway New-token Evidence view is not on an independent Raw Real tab. Choose Tokens above for backend whoami claims, or Raw Real for the individual frames." : undefined}
       // The legacy studio graph has different nodes from this run. The shared kit draws only observed hops instead.
       starterCast={source === "real" ? ["browser", "bff", "idp", "privilege", "mcp"] : ["browser", "bff", "idp", "gateway", "privilege", "mcp"]}
     >
-        {/* The original raw-token inspector stays on Raw Real frames. */}
+        {/* Raw Real frames and the Tokens view show only backend whoami claims. */}
     </EvidenceColumn>
   );
   return <AgentRunLayout labId={LAB} agent={agent} evidence={evidence} onStartOver={onStartOver} />;

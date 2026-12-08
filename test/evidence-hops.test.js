@@ -9,10 +9,12 @@ import * as pf from "../server/src/pf.js";
 import { DEFAULT_CONFIG, runChain, SECOND_AGENT_ID } from "../server/src/privilege.js";
 import { runActorMock } from "../server/src/actorMock.js";
 import { oboGatewayTrace } from "../server/src/oboTrace.js";
+// Real token cards are deliberately derived from the server's explicit
+// tokenView hop, never by decoding or listing original-token placeholders.
+const newTokenCards = (hops) => hops.filter((hop) => hop.tokenView?.role === "New token").map((hop) => ({ role: hop.tokenView.role, raw: null, what: hop.tokenView.note, payload: hop.response.body.claims }));
 
 const catalog = JSON.parse(readFileSync(new URL("../server/src/vendor/hop-catalog.json", import.meta.url), "utf8"));
 const claims = { iss: "https://issuer.invalid", sub: "priya.nair", aud: "https://door.invalid/mcp", act: { sub: "agent-example" }, client_id: "agent-client-example", scope: "mcp" };
-
 const summarizeToken = (raw) => ({ length: raw.length, hash: createHash("sha256").update(raw).digest("hex").slice(0, 8), claims: pf.decodePayload(raw) });
 
 function valid(hops, mock) {
@@ -28,18 +30,18 @@ test("every catalog scenario produces only the checks computed by the actual Moc
   for (const scenario of SCENARIOS) {
     const config = { ...DEFAULT_CONFIG };
     if (scenario.group === "Two tokens (actor)") {
-      const actorRun = runActorMock({ scenario: scenario.id, config, summarizeToken: summarizeToken });
+      const actorRun = runActorMock({ scenario: scenario.id, config, summarizeToken });
       const run = { id: `actor-${scenario.id}`, ...actorRun };
       const hops = buildMockEvidence(run, { validate: true });
       valid(hops, true);
       assert.equal(hops.at(-1).verdict, scenario.id === "actor-garbage-actor" ? "deny" : "ok");
-      assert.equal(hops.some((h) => h.kind === "sign-in"), false, "the actor engine did not observe an issuer sign-in");
-      assert.equal(hops.some((h) => h.kind === "token-exchange" && h.from === "bff"), false, "the caller did not make an issuer exchange");
-      assert.equal(hops.some((h) => h.kind === "actor-token"), true, "actor issuance is the actual first simulated operation");
-      assert.equal(hops.some((h) => h.kind === "token-exchange" && h.from === "gateway"), true, "the gateway's computed exchange is retained");
+      assert.equal(hops.some((h) => h.kind === "sign-in"), false);
+      assert.equal(hops.some((h) => h.kind === "token-exchange" && h.from === "bff"), false);
+      assert.equal(hops.some((h) => h.kind === "actor-token"), true);
+      assert.equal(hops.some((h) => h.kind === "token-exchange" && h.from === "gateway"), true);
       continue;
     }
-    let audience = scenario.expect === "reject-audience" ? "https://enduser.example.com" : config.audience;
+    const audience = scenario.expect === "reject-audience" ? "https://enduser.example.com" : config.audience;
     const tokenAgent = scenario.expect === "block-cedar-actsub" ? SECOND_AGENT_ID : config.agentId;
     if (scenario.expect === "block-cedar-actsub") config.requiredClaims = { "act.sub": [config.agentId, SECOND_AGENT_ID], client_id: [config.agentClientId, SECOND_AGENT_ID] };
     const token = scenario.expect === "reject-signature" ? "garbage.token.value" : pf.mintOboToken({ user: scenario.expect === "reject-autonomous" ? config.agentId : "priya.nair", agent: tokenAgent, clientId: tokenAgent, audience, scope: scenario.scope, issuer: config.pfIssuer, actIsText: scenario.expect === "reject-act", withAct: scenario.expect !== "reject-autonomous" });
@@ -48,14 +50,12 @@ test("every catalog scenario produces only the checks computed by the actual Moc
     const run = { id: `mock-${scenario.id}`, ...result, token: summarizeToken(token), subjectToken: subject, scenario: scenario.id, trace: oboGatewayTrace({ token, tool: scenario.tool, config, result }) };
     const hops = buildMockEvidence(run, { validate: true });
     valid(hops, true);
-    const checks = result.hops.filter((h) => ["nhi", "grant", "cedar"].includes(h.stage));
     const expectedSkip = run.trace.decisions.filter((d) => d.outcome === "skipped").length;
     const issuerCalls = hops.filter((h) => h.kind === "sign-in" || (h.kind === "token-exchange" && h.from === "bff"));
-    assert.equal(issuerCalls.length, scenario.id === "garbage" ? 0 : scenario.id === "autonomous" ? 1 : 2, `${scenario.id}: only actual issuer mint/exchange operations appear`);
+    assert.equal(issuerCalls.length, scenario.id === "garbage" ? 0 : scenario.id === "autonomous" ? 1 : 2, scenario.id);
     assert.ok(hops.length >= 4, scenario.id);
     assert.equal(hops.filter((h) => h.verdict === "skip").length, expectedSkip, scenario.id);
-    const refused = hops.find((h) => h.verdict === "deny" || h.verdict === "error");
-    assert.equal(Boolean(refused), !result.ok);
+    assert.equal(Boolean(hops.find((h) => h.verdict === "deny" || h.verdict === "error")), !result.ok);
     if (result.http === 400) assert.equal(hops.find((h) => h.kind === "authorize-decision").verdict, "deny");
     else if (result.ok) assert.equal(hops.at(-1).verdict, "ok");
     else {
@@ -66,16 +66,7 @@ test("every catalog scenario produces only the checks computed by the actual Moc
 });
 
 test("Mock Pass Agent Token: only the checks runChain computed become hops", () => {
-  const run = {
-    id: "mock-1", scenario: "cedar-block", ok: false, http: 400, tool: "SearchIndexTool",
-    subjectToken: { hash: "subject1", claims: { ...claims, act: undefined } },
-    token: { hash: "access1", claims },
-    hops: [
-      { stage: "nhi", ok: true, reason: "issuer, audience and actor accepted" },
-      { stage: "grant", ok: true, reason: "grant matched" },
-      { stage: "cedar", ok: false, reason: "denied by scope-search-guard" },
-    ],
-  };
+  const run = { id: "mock-1", scenario: "cedar-block", ok: false, http: 400, tool: "SearchIndexTool", subjectToken: { hash: "subject1", claims: { ...claims, act: undefined } }, token: { hash: "access1", claims }, hops: [{ stage: "nhi", ok: true, reason: "issuer, audience and actor accepted" }, { stage: "grant", ok: true, reason: "grant matched" }, { stage: "cedar", ok: false, reason: "denied by scope-search-guard" }] };
   const hops = buildMockEvidence(run);
   assert.deepEqual(hops.map((h) => h.kind), ["sign-in", "token-exchange", "gateway-check", "policy-check", "authorize-decision"]);
   assert.deepEqual(hops.map((h) => h.verdict), ["ok", "ok", "ok", "ok", "deny"]);
@@ -86,17 +77,7 @@ test("Mock Pass Agent Token: only the checks runChain computed become hops", () 
 });
 
 test("Mock two-token actor: separate subject and actor, then the observed 502 control; no backend hop", () => {
-  const run = {
-    id: "mock-actor", scenario: "actor-garbage-actor", actorScenario: true, ok: false, http: 502, tool: "whoami",
-    token: { hash: "subject1", claims },
-    actorToken: { hash: "actor001", claims: { sub: "not-decoded" }, note: "mock token; body stays server-side" },
-    headers: { Authorization: "Bearer <mock subject token>", "X-Actor-Token": "Bearer <mock garbage actor token>", "X-Actor-Token-Type": "urn:ietf:params:oauth:token-type:access_token" },
-    hops: [
-      { stage: "actor-grant", info: true, ok: true, control: true, reason: "Control: no PingFederate actor was issued" },
-      { stage: "actor-exchange", ok: false, reason: "Gateway HTTP 502 backend token exchange failed: the gateway did not validate it; the backend is not called." },
-    ],
-    backend: null,
-  };
+  const run = { id: "mock-actor", scenario: "actor-garbage-actor", actorScenario: true, ok: false, http: 502, tool: "whoami", token: { hash: "subject1", claims }, actorToken: { hash: "actor001", claims: { sub: "not-decoded" } }, headers: { Authorization: "Bearer <mock subject token>", "X-Actor-Token": "Bearer <mock garbage actor token>", "X-Actor-Token-Type": "urn:ietf:params:oauth:token-type:access_token" }, hops: [{ stage: "actor-grant", info: true, ok: true, control: true, reason: "Control: no PingFederate actor was issued" }, { stage: "actor-exchange", ok: false, reason: "Gateway HTTP 502 backend token exchange failed: the gateway did not validate it; the backend is not called." }], backend: null };
   const hops = buildMockEvidence(run);
   assert.deepEqual(hops.map((h) => h.kind), ["actor-token", "token-exchange"]);
   assert.equal(hops.at(-1).verdict, "deny");
@@ -107,62 +88,103 @@ test("Mock two-token actor: separate subject and actor, then the observed 502 co
   valid(hops, true);
 });
 
-test("Map every Real frame, including skipped frames and an actor refusal, one-for-one", async () => {
-  const { buildRealEvidence: project } = await import("../server/src/evidenceHops.js");
+test("Real frame states, skipped whoami and CONTROL completion are explicit", () => {
   for (const shape of ["agent", "gateway", "actor"]) {
-    for (const f of [
-      { n: 1, id: "signin", state: "ok", summary: "Signed in", token: { claims: { sub: "user" } } },
-      { n: 2, id: "exchange", state: "ok", summary: "Issued", token: { claims: { sub: "user" } } },
-      { n: 3, id: shape === "actor" ? "actor-grant" : "door", state: "skipped", summary: "Not reached" },
-      { n: 4, id: "refused", state: "refused", summary: shape === "actor" ? "HTTP 502" : "HTTP 401" },
-    ]) {
-      const out = project({ frames: [f] });
-      assert.equal(out.length, 1);
+    for (const f of [{ n: 1, id: "signin", state: "ok", summary: "Signed in" }, { n: 2, id: "exchange", state: "ok", summary: "Issued" }, { n: 3, id: "whoami", state: "skipped", summary: "Not reached" }, { n: 4, id: "refused", state: "refused", summary: shape === "actor" ? "HTTP 502" : "HTTP 401" }]) {
+      const frame = f.id === "refused" ? { ...f, controlCompleted: true, response: { status: shape === "actor" ? 502 : 401 } } : f;
+      const out = buildRealEvidence({ shape, frames: [frame] });
+      assert.equal(out[0].verdict, f.state === "skipped" ? "skip" : "ok");
+      if (f.id === "refused") { assert.equal(out[0].control, true); assert.match(out[0].title, /^CONTROL:/); assert.match(out[0].basis, /control reply observed/); }
+      if (f.state === "skipped") { assert.doesNotMatch(out[0].title, /refused/); assert.doesNotMatch(out[0].note, /deliberately refused/); assert.match(out[0].note, /not reached/); if (f.id === "refused") assert.match(out[0].note, /CONTROL NOT RUN/); }
+      if (f.id === "whoami") assert.equal(out[0].basis, "not run");
       valid(out, false);
-      assert.equal(out[0].verdict, f.state === "skipped" ? "skip" : f.state === "refused" ? "deny" : "ok");
-      assert.ok(out[0].note.includes(f.summary));
-      assert.equal(out[0].source, f.state === "skipped" ? "not-run" : "real");
     }
   }
 });
 
-test("Real upstream error text cannot copy a bearer token into Evidence notes or narrative", () => {
+test("Real upstream errors and legacy original-token fixtures cannot leak into Evidence, Tokens or Save run", async () => {
   const raw = "eyJhbGciOiJub25lIn0.eyJzdWIiOiJwcml5YS5uYWlyIiwiYWN0Ijp7InN1YiI6ImFnZW50LWV4YW1wbGUifX0.sig";
   const opaque = "upstream-secret-bearer-value";
-  const hops = buildRealEvidence({ frames: [
-    { n: 1, id: "exchange", title: "Subject exchange", state: "error", summary: `PingFederate refused: Bearer ${raw}; next Bearer ${opaque}` },
+  const request = { method: "POST", url: "https://issuer.invalid/as/token.oauth2", params: [{ name: "subject_token", value: raw }, { name: "Authorization", value: `Bearer ${opaque}` }, { name: "password", value: "fixture-password-8" }, { name: "client_secret", value: "fixture-client-secret-9" }, { name: "code_verifier", value: "fixture-code-verifier-10" }], headers: { "X-Actor-Token": `Bearer ${opaque}` } };
+  const hops = buildRealEvidence({ shape: "agent", frames: [
+    { n: 1, id: "signin", title: "Sign-in", state: "ok", summary: "Original claims must not survive", token: { raw, claims: { sub: "original-user" } }, request, response: { status: 200 } },
+    { n: 2, id: "exchange", title: "Exchange", state: "error", summary: `Bearer ${raw}; next Bearer ${opaque}`, request, response: { status: 401, error: raw, arbitraryOpaque: "unrecognized-response-secret-11" } },
   ] });
-  assert.equal(JSON.stringify(hops).includes(raw), false);
-  assert.equal(JSON.stringify(hops).includes(opaque), false);
-  assert.match(hops[0].note, /Bearer \[redacted\]/);
-  assert.doesNotMatch(hops[0].note, /not-a-token/);
+  const text = JSON.stringify(hops);
+  for (const secret of [raw, opaque, "original-user", "fixture-password-8", "fixture-client-secret-9", "fixture-code-verifier-10", "unrecognized-response-secret-11"]) assert.equal(text.includes(secret), false);
+  for (const name of ["password", "client_secret", "code_verifier", "Authorization", "X-Actor-Token"]) {
+    const value = JSON.stringify(hops).includes(`\"name\":\"${name}\",\"value\":\"<hidden>\"`) || JSON.stringify(hops).includes(`\"${name}\":\"<hidden>\"`);
+    assert.equal(value, true, `${name} retains its name but hides its value`);
+  }
+  assert.equal(JSON.stringify(request).includes(raw), true, "fixture is not mutated");
+  assert.deepEqual(newTokenCards(hops), []);
+  const { runToJson } = await import("../web/src/agent-run/runFile.js");
+  assert.equal(runToJson({ hops }).includes(raw), false);
   valid(hops, false);
 });
 
-test("Real frames: one redacted hop per frame, no invented gateway stages or decision", () => {
-  const raw = "eyJhbGciOiJub25lIn0.eyJzdWIiOiJwcml5YS5uYWlyIiwiYWN0Ijp7InN1YiI6ImFnZW50LWV4YW1wbGUifX0.sig";
-  const run = {
-    shape: "gateway",
-    frames: [
-      { n: 1, id: "signin", title: "Person signs in", state: "ok", summary: "PingFederate issued an ID token.", token: { raw, hash: "subject1", length: raw.length, lifetimeSec: 300, kind: "ID token", claims: { sub: "priya.nair" } }, request: { method: "GET", url: "https://issuer.invalid/as/authorization.oauth2", params: [{ name: "client_id", value: "signin-example" }] }, response: { status: 200 } },
-      { n: 2, id: "exchange", title: "Subject exchange", state: "ok", summary: "PingFederate issued an OBO access token; no actor_token was sent.", token: { raw, hash: "access1", length: raw.length, lifetimeSec: 300, kind: "access token", claims }, request: { method: "POST", url: "https://issuer.invalid/as/token.oauth2", params: [{ name: "subject_token", value: raw }, { name: "resource", value: "https://door.invalid/mcp" }] }, response: { status: 200 } },
-      { n: 3, id: "door", title: "Door tools/list", state: "ok", summary: "The door accepted tools/list.", inferred: "Accepted. Issuer, audience and claims checks are inferred, not reported.", request: { method: "POST", url: "https://door.invalid/mcp", params: [{ name: "Authorization", value: `Bearer ${raw}` }] }, response: { status: 200, tools: ["whoami"] } },
-      { n: 4, id: "whoami", title: "Backend whoami", state: "ok", summary: "The backend answered through the gateway.", backend: { verifiedBy: "mock backend", subject: "priya.nair", actor: { sub: "agent-example" } }, request: { method: "POST", url: "https://door.invalid/mcp", params: [{ name: "tool", value: "whoami" }] }, response: { status: 200 } },
-      { n: 5, id: "refused", title: "Made-up-token control", state: "refused", summary: "The door refused a made-up token.", request: { method: "POST", url: "https://door.invalid/mcp", params: [{ name: "Authorization", value: "Bearer not-a-valid-token" }] }, response: { status: 401, challenge: { present: true, resource_metadata: "https://door.invalid/oauth-protected-resource/mcp" } } },
-    ],
-  };
-  const before = JSON.stringify(run.frames);
-  const hops = buildRealEvidence(run);
-  assert.deepEqual(hops.map((h) => h.kind), ["sign-in", "token-exchange", "tools-list", "tool-call", "tools-list"]);
-  assert.deepEqual(hops.map((h) => h.verdict), ["ok", "ok", "ok", "ok", "deny"]);
-  assert.deepEqual(hops.at(-1).response.status, 401);
-  assert.ok(hops[2].note.includes("Inferred, not reported"));
-  for (const h of hops) { assert.equal(h.stages, undefined); assert.equal(h.decision, undefined); }
-  assert.equal(JSON.stringify(run.frames), before, "the existing raw-token frames stay unchanged");
-  const text = JSON.stringify(hops);
-  assert.equal(text.includes(raw), false);
-  assert.equal(text.includes("not-a-valid-token"), false);
-  assert.equal(text.includes(claims.sub), true, "decoded claims remain teaching evidence");
-  assert.equal(hops[3].response.body.backend.actor.sub, "agent-example");
+test("Gateway Evidence: observed whoami then inferred exchange, New token, backend; exactly one New-token card", () => {
+  const backend = { verifiedBy: "stub-backend", subject: "priya.nair", actor: { sub: "agent-example" }, audience: "https://backend.invalid", scope: "mcp whoami:read", issuer: "https://issuer.invalid", clientId: "agent-client-example", ignored: "not copied" };
+  const hops = buildRealEvidence({ shape: "gateway", frames: [
+    { n: 1, id: "signin", state: "ok", summary: "Signed in", token: { hidden: true } },
+    { n: 2, id: "exchange", state: "ok", summary: "Issued", token: { hidden: true } },
+    { n: 3, id: "door", state: "ok", summary: "Door accepted", inferred: "Checks inferred." },
+    { n: 4, id: "whoami", state: "ok", summary: "Backend answered", backend, request: { method: "POST", url: "https://door.invalid/mcp" }, response: { status: 200 } },
+  ] });
+  assert.equal(hops[3].basis, "backend whoami reply observed; no token decode");
+  assert.deepEqual([hops[3].from, hops[3].to], ["bff", "privilege"], "the observed request is lab to Privilege, never a discarded self-loop");
+  assert.equal(hops[3].request.url, "https://door.invalid/mcp");
+  const inferred = hops.slice(4);
+  assert.deepEqual(inferred.map((h) => [h.from, h.to]), [["privilege", "idp"], ["idp", "privilege"], ["privilege", "mcp"]]);
+  assert.ok(inferred.every((h) => h.basis.startsWith("inferred") && /INFERRED/.test(h.note)));
+  assert.deepEqual(inferred[0].request, {}, "the inferred exchange does not reuse the observed door request");
+  const cards = newTokenCards(hops);
+  assert.equal(cards.length, 1);
+  assert.equal(cards[0].role, "New token");
+  assert.equal(cards[0].raw, null);
+  assert.match(cards[0].what, /lab never held the new token/);
+  assert.deepEqual(cards[0].payload, { sub: backend.subject, act: backend.actor, aud: backend.audience, scope: backend.scope, iss: backend.issuer, client_id: backend.clientId });
+  assert.equal(JSON.stringify(cards).includes("not copied"), false);
   valid(hops, false);
+  const actor = buildRealEvidence({ shape: "actor", frames: [{ n: 1, id: "whoami", state: "ok", backend, response: { status: 200 } }] });
+  assert.equal(newTokenCards(actor).length, 1, "two-token runs have the same one backend New-token card");
+  assert.ok(actor.slice(1).every((h) => h.basis.startsWith("inferred")));
+  const withoutWhoami = buildRealEvidence({ shape: "gateway", frames: [{ n: 1, id: "door", state: "ok", backend }] });
+  assert.equal(withoutWhoami.length, 1, "a door response alone does not invent a gateway exchange or token");
+  assert.equal(newTokenCards(withoutWhoami).length, 0);
+});
+
+test("Agent-side explicitly has no new gateway token or extra card, even if a hostile fixture claims whoami answered", () => {
+  const agent = buildRealEvidence({ shape: "agent", frames: [{ n: 1, id: "door", state: "ok", summary: "Accepted" }] });
+  assert.equal(agent.at(-1).title, "No new token from the gateway");
+  assert.equal(agent.at(-1).verdict, "skip");
+  assert.deepEqual(newTokenCards(agent), []);
+  const hostileAgent = buildRealEvidence({ shape: "agent", frames: [{ n: 1, id: "whoami", state: "ok", backend: { subject: "original-user" } }] });
+  assert.deepEqual(newTokenCards(hostileAgent), [], "Agent-side never invents a gateway replacement, even from a hostile fixture");
+  const failed = buildRealEvidence({ shape: "actor", frames: [{ n: 1, id: "whoami", state: "error", summary: "No claims" }] });
+  assert.equal(failed.length, 1);
+  assert.deepEqual(newTokenCards(failed), []);
+});
+
+test("Successful actor run's CONTROL is not denial, but a direct actor refusal and a skipped CONTROL are not completed", () => {
+  const skipped = buildRealEvidence({ shape: "actor", frames: [{ n: 6, id: "refused", state: "skipped", summary: "Skipped: an earlier step did not complete." }] })[0];
+  assert.equal(skipped.verdict, "skip");
+  assert.notEqual(skipped.fact, "control completed");
+  assert.equal(skipped.title, "CONTROL not run: no made-up credential was sent");
+  assert.match(skipped.note, /CONTROL NOT RUN/);
+  assert.doesNotMatch(skipped.note, /deliberately refused/);
+  const direct = buildRealEvidence({ shape: "actor", frames: [{ n: 6, id: "refused", state: "refused", response: { status: 401, error: "unauthorized" } }] })[0];
+  assert.equal(direct.verdict, "deny");
+  assert.notEqual(direct.fact, "control completed");
+  assert.match(direct.label, /CONTROL: this deliberate call received a refusal/);
+  assert.doesNotMatch(direct.title, /whoami not called/);
+});
+
+test("Successful actor run's CONTROL is not denial, but a non-control failure still is", () => {
+  const control = buildRealEvidence({ shape: "actor", frames: [{ n: 6, id: "refused", state: "refused", summary: "HTTP 502", controlCompleted: true, response: { status: 502 } }] });
+  assert.equal(control[0].verdict, "ok");
+  assert.equal(control[0].fact, "control completed");
+  assert.match(control[0].title, /whoami/);
+  const failed = buildRealEvidence({ shape: "agent", frames: [{ n: 3, id: "door", state: "refused", summary: "Denied" }] });
+  assert.equal(failed[0].verdict, "deny");
 });
