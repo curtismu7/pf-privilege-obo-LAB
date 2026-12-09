@@ -3,7 +3,7 @@ import { render, screen, fireEvent, waitFor, cleanup, within } from "@testing-li
 import React from "react";
 import App from "../web/src/App.jsx";
 import { consoleGraph } from "../web/src/consoleDiagram.js";
-import { buildRealEvidence } from "../server/src/evidenceHops.js";
+import { buildMockEvidence, buildRealEvidence } from "../server/src/evidenceHops.js";
 import { readFileSync } from "node:fs";
 // Relative repository paths also work in the kit runner's temporary checkout.
 import { resolve } from "node:path";
@@ -200,6 +200,16 @@ describe("the pinned Console first standard", () => {
     const phone = consoleGraph(hops, 305);
     expect(phone.nodes.every((node) => node.x === undefined && node.y === undefined)).toBe(true);
     expect(phone.edges).toEqual(graph.edges);
+  });
+
+  it("keeps ordinary Mock's two gateways apart across the full canvas", () => {
+    const hops = buildMockEvidence({ scenario: "happy", subjectToken: { claims: { sub: "person" } }, token: { claims: { act: { sub: "agent" } } }, hops: ["nhi", "grant", "cedar", "backend"].map((stage) => ({ stage, ok: true })), trace: {}, http: 200 });
+    const graph = consoleGraph(hops, 1510);
+    expect(hops.filter((hop) => hop.to === "gateway").length).toBeGreaterThan(0);
+    expect(new Set(graph.nodes.map(({ x, y }) => `${x}:${y}`)).size).toBe(graph.nodes.length);
+    expect(Object.fromEntries(graph.nodes.map(({ id, x, y }) => [id, [x, y]]))).toMatchObject({
+      gateway: [620, 120], privilege: [1240, 0], mcp: [1240, 120],
+    });
   });
 
   it("retains empty/Reset sizing around the lab-owned diagram adapter", () => {

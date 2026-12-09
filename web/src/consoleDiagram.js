@@ -9,10 +9,12 @@ export function consoleGraph(hops, width = 1200) {
     if (id && !cast.includes(id)) cast.push(id);
   }
   const narrow = width <= 900;
+  // Ordinary Mock has both gateway actors, unlike the three Real shapes.
+  const twoGateways = cast.includes("privilege") && cast.includes("gateway");
   const at = (id, index) => {
     const stage = ({ bff: 0, browser: 0, idp: 1, privilege: 1, gateway: 1, mcp: 2 })[id];
-    const column = stage ?? index;
-    const row = stage === undefined ? 2 : ["privilege", "gateway", "mcp"].includes(id) ? 1 : 0;
+    const column = twoGateways && id === "privilege" ? 2 : stage ?? index;
+    const row = id === "gateway" || (!twoGateways && id === "privilege") || id === "mcp" ? 1 : stage === undefined ? 2 : 0;
     // Width is container geometry only, never a claim about an actor or a hop.
     const step = Math.max(360, (width - 270) / 2);
     // The kit initially mounts at 240px: 120 + its 56px actor fits both rows
