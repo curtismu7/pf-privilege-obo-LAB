@@ -223,6 +223,7 @@ async function signIn(cfg, until) {
   let tok;
   try { tok = JSON.parse(t.text); } catch { tok = {}; }
   if (!tok.id_token) throw new Error(`no ID token (HTTP ${t.status}, upstream error text withheld)`);
+  tokenText(tok.id_token, "id_token");
   return { idToken: tok.id_token };
 }
 
@@ -293,6 +294,13 @@ const issuedToken = (kind, raw) => {
 // Hostile upstream replies are withheld at their typed sources above. Never
 // global-scrub a serialized run: issued values belong only in the explicit
 // issuance fields and the subject/actor request headers.
+
+function tokenText(value, name) {
+  // JSON technically permits another type here. It is not an OAuth token: never
+  // stringify an object into an apparent credential or a downstream Bearer header.
+  if (typeof value !== "string" || value.length === 0) throw new Error(`The issuer's ${name} was not a non-empty string.`);
+  return value;
+}
 
 // ---- the run ---------------------------------------------------------------------------------------------------
 
@@ -365,7 +373,6 @@ export async function runReal(cfg, { shape, refusal = false, deadlineMs = RUN_DE
   let access = null;
   await timed("exchange", "Exchange for an access token (RFC 8693)", async () => {
     const x = await exchange(cfg, idToken, door, deadline);
-    secrets.remember(x.accessToken);
     const request = {
       method: "POST", url: `${publicUrl(cfg.issuer)}/as/token.oauth2`,
       params: [
@@ -375,7 +382,8 @@ export async function runReal(cfg, { shape, refusal = false, deadlineMs = RUN_DE
       ],
     };
     if (!x.accessToken) return { state: "error", summary: `The PingFederate exchange refused (HTTP ${x.status}): ${x.code || "no error code"} (the upstream error text is withheld).`, request, response: { status: x.status, error: x.code }, spec: SPEC.exchange };
-    access = x.accessToken;
+    access = tokenText(x.accessToken, "access_token");
+    secrets.remember(access);
     return { state: "ok", summary: "Subject access token issued. Its raw value and decoded claims are shown for this demo.", request, response: { status: x.status }, token: issuedToken("access token", access), note: shape === "actor" ? "This exchange is still without an actor_token. The actor token goes only to the gateway in X-Actor-Token; the gateway includes it in its own exchange." : undefined, spec: [...SPEC.exchange, ...SPEC.token] };
   });
 
@@ -393,12 +401,12 @@ export async function runReal(cfg, { shape, refusal = false, deadlineMs = RUN_DE
       });
       let grant;
       try { grant = JSON.parse(response.text); } catch { grant = {}; }
-      secrets.remember(grant.access_token);
       const publicRequest = request;
       if (!grant.access_token) {
         return { state: "error", summary: `PingFederate did not issue the access_token for the actor (HTTP ${response.status}; upstream error text withheld).`, request: publicRequest, response: { status: response.status, error: oauthCode(grant.error) }, spec: [] };
       }
-      actorToken = grant.access_token;
+      actorToken = tokenText(grant.access_token, "access_token");
+      secrets.remember(actorToken);
       return {
         state: "ok", summary: "Actor token issued by the same PingFederate client. Its distinct raw value and decoded claims are shown for this demo.",
         request: publicRequest, response: { status: response.status }, token: issuedToken("actor access token", actorToken), isActor: true,

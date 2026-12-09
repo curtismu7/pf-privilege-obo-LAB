@@ -3,6 +3,7 @@ import { render, screen, fireEvent, waitFor, cleanup, within } from "@testing-li
 import React from "react";
 import App from "../web/src/App.jsx";
 import { buildRealEvidence } from "../server/src/evidenceHops.js";
+import { readFileSync } from "node:fs";
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal();
   return { ...actual, readFileSync: (path, encoding) => String(path).endsWith("hop-catalog.json") ? "[]" : actual.readFileSync(path, encoding) };
@@ -20,7 +21,7 @@ function api() {
   return calls;
 }
 
-beforeEach(() => { localStorage.clear(); sessionStorage.clear(); });
+beforeEach(() => { localStorage.clear(); localStorage.setItem("pfo.mode", "mock"); sessionStorage.clear(); });
 afterEach(() => cleanup());
 
 describe("the pinned Console first standard", () => {
@@ -98,8 +99,49 @@ describe("the pinned Console first standard", () => {
     expect(await screen.findByTestId("story-exit")).toBeTruthy();
     fireEvent.click(screen.getByTestId("story-exit"));
     expect(shell().getByTestId("nav-agent")).toBeTruthy();
+    expect(await screen.findByTestId("console-view")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("extra-view-switch"));
     expect(screen.getByTestId("evidence-column")).toBeTruthy();
     fireEvent.click(document.querySelector(".agent-lab-root > div:not([hidden]) [data-testid='nav-agent']"));
+    expect(await screen.findByTestId("console-view")).toBeTruthy();
+  });
+
+  it("Story really opens the Console landing from its initial Details view", { timeout: 15000 }, async () => {
+    sessionStorage.setItem("agentRun.console:pf-privilege-obo", JSON.stringify("details"));
+    api();
+    global.fetch = (path) => Promise.resolve({ ok: true, status: 200, json: async () => {
+      if (path === "/api/story") {
+        const slide = { title: "A slide", lead: "Short enough.", verdict: "", header: null, colA: { heading: "A", lines: ["One"] }, colB: { heading: "B", lines: ["Two"] }, image: null, wide: false, style: null };
+        return {
+          opening: slide, closing: slide,
+          slides: Object.fromEntries(["rfc8693", "contrast1", "console_obo", "contrast2"].map((key) => [key, slide])),
+          steps: { sample_walk_intro: { title: "Choose", text: "Pick a flow." }, sample_closing_lead: { text: "Simulated." } },
+        };
+      }
+      return path === "/api/catalog" ? { scenarios } : path === "/api/info" ? { source: "mock", realAvailable: false, gatewayCheckAvailable: false } : path.startsWith("/api/run-observability") ? { source: "mock", rows: [] } : {};
+    } });
+    localStorage.setItem("pfo.story.view", "story");
+    render(<App />);
+    await screen.findByTestId("story-bar");
+    for (const key of ["opening", "rfc8693", "contrast1", "console_obo", "contrast2"]) {
+      await waitFor(() => expect(screen.getByTestId("story-bar")).toHaveAttribute("data-step-key", key));
+      expect(screen.queryByTestId("story-warn")).toBeNull();
+      fireEvent.click(screen.getByTestId("story-next"));
+    }
+    await waitFor(() => expect(screen.getByTestId("story-bar")).toHaveAttribute("data-step-key", "sample_walk_intro"));
+    expect(await screen.findByTestId("console-view")).toBeTruthy();
+    expect(screen.getByRole("combobox", { name: "All prompts" })).toBeTruthy();
+    await waitFor(() => expect(document.getElementById("teaching-main")).toHaveAttribute("hidden"));
+    fireEvent.click(screen.getByTestId("story-exit"));
+    await screen.findByTestId("story-toggle-story");
+    fireEvent.click(screen.getByTestId("extra-view-switch"));
+    fireEvent.click(document.querySelector(".agent-lab-root > div:not([hidden]) [data-testid='story-toggle-story']"));
+    await screen.findByTestId("story-bar");
+    for (const key of ["opening", "rfc8693", "contrast1", "console_obo", "contrast2"]) {
+      await waitFor(() => expect(screen.getByTestId("story-bar")).toHaveAttribute("data-step-key", key));
+      fireEvent.click(screen.getByTestId("story-next"));
+    }
+    await waitFor(() => expect(screen.getByTestId("story-bar")).toHaveAttribute("data-step-key", "sample_walk_intro"));
     expect(await screen.findByTestId("console-view")).toBeTruthy();
   });
 

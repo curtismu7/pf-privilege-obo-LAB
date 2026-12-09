@@ -12,9 +12,25 @@ const RUN_BTN = '[data-testid=real-obo-run]';
 
 // Story names the page each existing caption actually describes. The landing
 // supplies the prompt; raw Real frames keep their own numbered-frame tour.
-export function switchStoryTab(tab) {
-  const testId = tab === "agent" ? "tab-agent" : tab === "observability" ? "tab-teaching" : "tab-real-frames";
-  document.querySelector(`[data-testid=${testId}]`)?.click();
+export function switchStoryTab(tab, defer = setTimeout) {
+  const id = tab === "agent" ? "agent" : tab === "observability" ? "teaching" : "real";
+  // ShellBar's desktop links and TopMenu's phone sheet expose the same page ids.
+  // Never use the removed pre-Console `tab-*` names or the nonexistent `real-frames` id.
+  const button = document.querySelector(`.agent-lab-root > div:not([hidden]) [data-testid="nav-${id}"], .agent-lab-root > div:not([hidden]) [data-testid="sheet-nav-${id}"]`)
+    || document.querySelector(`[data-testid="sheet-nav-${id}"]`);
+  if (!button) throw new Error(`the ${id} page is not available`);
+  button.click();
+  if (id === "agent") {
+    // A remembered Details view on the landing still has its shared ViewSwitch.
+    // Start each visit from the Console; repeated visits must not toggle back.
+    // The selected shell is still the old one until React flushes this click.
+    // Queue the view selection after it commits; do not toggle an already-Console
+    // destination back to Details.
+    defer(() => {
+      const switcher = document.querySelector(".agent-lab-root > div:not([hidden]) [data-testid='extra-view-switch']");
+      if (switcher?.textContent === "Console view") switcher.click();
+    }, 0);
+  }
 }
 
 /** The first sentence, never cut mid-word (the video's first_sentence). */
@@ -47,6 +63,11 @@ export function createHost({ win = window, doc = document, mode = () => 'real', 
 
   const q = (sel) => doc.querySelector(sel);
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const defer = (callback) => {
+    const timer = win.setTimeout(() => { timers.delete(timer); callback(); }, 0);
+    timers.add(timer);
+    return timer;
+  };
   const click = (el) => { if (!el || el.disabled) throw new Error('the button is not available'); el.click(); };
 
   return {
@@ -80,6 +101,7 @@ export function createHost({ win = window, doc = document, mode = () => 'real', 
       click(q(sel));
     },
     assetUrl: () => null,   // no screenshot ships; a slide is text-only
+    switchTab: (tab) => switchStoryTab(tab, defer),
     dispose() { win.removeEventListener('pfo:run-start', onStart); win.removeEventListener('pfo:run-end', onEnd); win.removeEventListener('pfo:reset', onReset); timers.forEach(clearTimeout); timers.clear(); waiters.clear(); watchers.clear(); },
     _sleep: sleep, _settleMs: settleMs,
   };
@@ -148,8 +170,9 @@ function linesFor(doc, step) {
   }
 }
 
-// Steps left out of the walk-through. None now: the observability scene is the live panel (a Story-only bubble), and the video's captured slide is not in the script.
-export const NOT_YET = [];
+// The recorded video's SAMPLE-preview slide has no live Mock wording. The live
+// observability scene is a Story-only bubble; all other script steps are built.
+export const NOT_YET = ["sample_note"]; // the recorded video's SAMPLE-preview slide has no live Mock wording
 
 /** The script as engine steps. `captions` is /api/story; it supplies the Mock closing slide's replacement lines. */
 export function buildSteps({ captions, host, doc = document, win = window, script = STEPS, notYet = NOT_YET }) {

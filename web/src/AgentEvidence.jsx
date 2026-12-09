@@ -19,20 +19,48 @@ const safeJson = async (response) => {
   if (!response.ok) throw new Error(body.message || body.error || `The run could not start (HTTP ${response.status}).`);
   return body;
 };
-const completedTurn = (turn, body, hops, selected) => ({
+// Console's generic progress text classifies an `error` hop as refused. Adapt
+// only that presentation in this lab, including when Console is opened later.
+// The observer runs before the next paint; no run state or Evidence is changed.
+function useNeutralProgress(enabled) {
+  useEffect(() => {
+    if (!enabled) return undefined;
+    const root = document.querySelector(".agent-lab-root > div:not([hidden])");
+    if (!root) return undefined;
+    const text = "Run finished with an operational failure · not an authorization refusal";
+    const fix = () => {
+      const progress = root.querySelector("[data-testid='console-progress-status']");
+      if (!progress || (progress.dataset.state === "error" && progress.textContent === text)) return;
+      progress.dataset.state = "error";
+      progress.textContent = text;
+    };
+    fix();
+    const observer = new MutationObserver(fix);
+    observer.observe(root, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [enabled]);
+}
+
+const completedTurn = (turn, body, hops, selected) => {
+  const operationalFailure = selected.kind === "real" && !body.ok && body.frames?.some((frame) => frame.state === "error");
+  const status = operationalFailure ? 500 : body.http;
+  return {
   ...turn,
   working: false,
   // A completed Mock refusal is a result, not an interrupted chat. Keep it
   // rebuildable through the shared resume hook (Real is never replayed there).
-  status: selected.kind === "real" ? (body.ok ? "done" : "refused") : "done",
-  outcome: body.ok ? "PERMIT" : "DENY",
-  text: `${selected.text} finished: ${body.ok ? "allowed" : "refused"}. The Evidence column shows the actual result${body.http ? ` (HTTP ${body.http})` : ""}.`,
+  status: operationalFailure ? "error" : selected.kind === "real" ? (body.ok ? "done" : "refused") : "done",
+  outcome: body.ok ? "PERMIT" : operationalFailure ? null : "DENY",
+  text: operationalFailure
+    ? `${selected.text} finished with an error${status ? `: HTTP ${status}` : ""}. The Evidence column shows the operational failure; this is not an authorization decision.`
+    : `${selected.text} finished: ${body.ok ? "allowed" : "refused"}. The Evidence column shows the actual result${body.http ? ` (HTTP ${body.http})` : ""}.`,
   hops,
   steps: hops,
   ucId: turn.scenario || turn.shape,
   runId: body.id,
   governance: governanceOf(hops),
-});
+  };
+};
 
 export default function AgentEvidence({ catalog = { scenarios: [] }, source = "mock", onRan, onReset, onActivate, shellBar = {}, detailsFooter = null, hidden = false, children = null }) {
   const [turns, setTurns] = useState([]);
@@ -176,17 +204,24 @@ export default function AgentEvidence({ catalog = { scenarios: [] }, source = "m
   };
 
   const working = busy || live.playing;
-  const status = busy ? "running" : current?.run?.ok === false ? "refused" : current ? "done" : "ready";
-  const decision = current?.run && live.done ? { outcome: current.run.ok ? "PERMIT" : "DENY", text: current.prompt.text } : null;
+  const operationalFailure = source === "real" && current?.run?.ok === false && current.run.frames?.some((frame) => frame.state === "error");
+  // The pinned Agent has no operational-error chip. Do not call one "Refused" or
+  // "Ready": its Now line and the neutral ERROR Evidence decision carry the result.
+  const status = busy ? "running" : operationalFailure ? "error" : current?.run?.ok === false ? "refused" : current ? "done" : "ready";
+  const decision = current?.run && live.done ? { outcome: current.run.ok ? "PERMIT" : operationalFailure ? "ERROR" : "DENY", text: current.prompt.text } : null;
   const now = nowOf(live);
   // An expected CONTROL refusal is completed evidence, not a stopped run. Keep
   // the shared status line for every other outcome without changing its kit.
+  const failedNow = operationalFailure && live.done ? { ...now, state: "stopped", word: "Failed", text: "Run failed. This is an operational error, not an authorization refusal.", announce: "Failed: the run ended with an operational error, not an authorization refusal." } : null;
   const completedControl = source === "real" && current?.run?.ok && live.done;
-  const agentNow = completedControl ? { ...now, state: "done", word: "Done", text: current.run.frames?.some((frame) => frame.id === "refused" && frame.state === "refused") ? "Run completed, including its deliberate CONTROL refusal." : "Run completed." } : now;
+  const agentNow = failedNow || (completedControl && current?.run?.frames?.some((frame) => frame.id === "refused" && frame.state === "refused") ? { ...now, state: "done", word: "Done", text: "Run completed, including its deliberate CONTROL refusal." } : now);
+  // The kit groups an `error` hop with a denial in its screen-reader progress
+  // helper. Remove only that incorrect label; the failed hop remains fully visible.
+  useNeutralProgress(operationalFailure && live.done);
   const agent = (
     <AgentColumn
       agent={{ initials: "PF", name: "On-behalf-of agent", actingFor: "the person in the selected PingFederate flow" }}
-      status={status}
+      status={operationalFailure ? null : status}
       now={agentNow}
       turns={turns.map((t) => t.working && t.id === current?.id ? { ...t, steps: live.shown, hops: current?.hops || [] } : t)}
       live={live}

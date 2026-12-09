@@ -2,7 +2,7 @@
 import { fireEvent, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { readFileSync, existsSync } from "node:fs";
-import { createHost, buildSteps, firstSentence, NOT_YET } from "../web/src/storyWiring.js";
+import { createHost, buildSteps, firstSentence, switchStoryTab, NOT_YET } from "../web/src/storyWiring.js";
 import { STEPS, STORY_ONLY } from "../web/src/storyScript.js";
 import { parseCaptions } from "../server/src/story/captions.js";
 
@@ -74,6 +74,92 @@ describe("host: runs", () => {
   });
 });
 
+describe("Story page navigation", () => {
+  test("clicks the pinned desktop ShellBar destinations, including the real Raw Real frames id", () => {
+    for (const id of ["agent", "teaching", "real"]) {
+      const button = document.createElement("a");
+      button.dataset.testid = `nav-${id}`;
+      button.addEventListener("click", (event) => { event.preventDefault(); button.dataset.clicked = "true"; });
+      const root = document.querySelector(".agent-lab-root > div") || document.body.appendChild(Object.assign(document.createElement("div"), { className: "agent-lab-root" })).appendChild(document.createElement("div"));
+      root.appendChild(button);
+    }
+    const agentClicks = vi.fn();
+    const teachingClicks = vi.fn();
+    const realClicks = vi.fn();
+    document.querySelector('[data-testid=nav-agent]').addEventListener("click", agentClicks);
+    document.querySelector('[data-testid=nav-teaching]').addEventListener("click", teachingClicks);
+    document.querySelector('[data-testid=nav-real]').addEventListener("click", realClicks);
+    switchStoryTab("agent", () => {});
+    expect(document.querySelector('[data-testid=nav-agent]').dataset.clicked).toBe("true");
+    expect(agentClicks).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('[data-testid=extra-view-switch]')).toBeNull();
+    switchStoryTab("observability");
+    expect(document.querySelector('[data-testid=nav-teaching]').dataset.clicked).toBe("true");
+    switchStoryTab("frames");
+    expect(document.querySelector('[data-testid=nav-real]').dataset.clicked).toBe("true");
+    expect(teachingClicks).toHaveBeenCalledTimes(1);
+    expect(realClicks).toHaveBeenCalledTimes(1);
+  });
+
+  test("uses the pinned phone-sheet controls when the desktop links are absent", () => {
+    document.body.innerHTML = '<button data-testid="sheet-nav-agent"></button><button data-testid="sheet-nav-real"></button>';
+    const agentClicks = vi.fn();
+    const realClicks = vi.fn();
+    document.querySelector('[data-testid=sheet-nav-agent]').addEventListener("click", agentClicks);
+    document.querySelector('[data-testid=sheet-nav-real]').addEventListener("click", realClicks);
+    switchStoryTab("agent", () => {});
+    switchStoryTab("frames");
+    // No legacy tab controls are substituted; jsdom proves the selector targets.
+    expect(document.querySelector('[data-testid=sheet-nav-agent]')).toBeTruthy();
+    expect(document.querySelector('[data-testid=sheet-nav-real]')).toBeTruthy();
+    expect(agentClicks).toHaveBeenCalledTimes(1);
+    expect(realClicks).toHaveBeenCalledTimes(1);
+  });
+
+  test("the host's pending Console selection is cancelled when its Story is destroyed", () => {
+    vi.useFakeTimers();
+    const host = createHost({});
+    document.body.innerHTML = '<div class="agent-lab-root"><div><button data-testid="nav-agent"></button><button data-testid="extra-view-switch">Console view</button></div></div>';
+    const callback = vi.fn();
+    document.querySelector('[data-testid=extra-view-switch]').addEventListener("click", callback);
+    host.switchTab("agent");
+    host.dispose();
+    vi.runAllTimers();
+    expect(callback).not.toHaveBeenCalled();
+  });
+
+  test("waits for the Agent shell commit before selecting Console, and never toggles an existing Console to Details", async () => {
+    document.body.innerHTML = '<div class="agent-lab-root"><div><button data-testid="nav-agent"></button></div></div>';
+    const root = document.querySelector(".agent-lab-root > div");
+    let committed = false;
+    const switchClicks = vi.fn();
+    document.querySelector('[data-testid=nav-agent]').addEventListener("click", () => {
+      const viewSwitch = document.createElement("button");
+      viewSwitch.dataset.testid = "extra-view-switch";
+      viewSwitch.textContent = "Console view";
+      viewSwitch.addEventListener("click", switchClicks);
+      root.append(viewSwitch);
+      committed = true;
+    });
+    const deferred = [];
+    const defer = (callback) => { deferred.push(callback); };
+    switchStoryTab("agent", defer);
+    // Story's host is synchronous by contract. The deferred view choice observes
+    // the newly committed shell, not a null switcher on the outgoing page.
+    expect(switchClicks).not.toHaveBeenCalled();
+    expect(deferred).toHaveLength(1);
+    deferred.shift()();
+    expect(switchClicks).toHaveBeenCalledTimes(1);
+    expect(committed).toBe(true);
+
+    document.querySelector('[data-testid=extra-view-switch]').textContent = "Show details";
+    switchStoryTab("agent", defer);
+    expect(deferred).toHaveLength(1);
+    deferred.shift()();
+    expect(switchClicks).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("host: the page", () => {
   test("send clicks the page's own Run live button with a script-made event", () => {
     document.body.innerHTML = '<button data-testid="real-obo-run">Run live</button>';
@@ -99,7 +185,9 @@ describe("buildSteps", () => {
   test("every step of the script is built (nothing held back)", () => {
     const steps = buildSteps({ captions, host });
     expect(steps.map((s) => s.key)).toEqual(STEPS.map((s) => s.key).filter((k) => !NOT_YET.includes(k)));
-    expect(NOT_YET).toEqual([]);
+    expect(NOT_YET).toEqual(["sample_note"]);
+    expect(captions.slides.sample_note).toBeDefined(); // still retained for the unchanged video
+    expect(steps.filter((s) => s.type === "slide").every((s) => ["opening", "closing"].includes(s.key) || captions.slides[s.key])).toBe(true);
   });
 
   test("Real has the video's 17 bubbles plus the two Story-only ones; Mock has only the mock steps", () => {

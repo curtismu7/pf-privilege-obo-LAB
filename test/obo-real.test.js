@@ -26,9 +26,9 @@ const hits = {}; let lastSignInAuth = null;
 let actorGrantPosts = [];
 let actorToolsPosts = [];
 let actorWhoamiPosts = [];
-const knob = { flowDelayMs: 0, exchangeEcho: false, exchangeEchoOpaque: null, exchangeReflection: null, exchangeFail: false, exchangeCode: null, exchangeStatus: 400, doorMode: "ok", delayMs: 0, refusalEcho: false, actorControlStatus: 0, actorControlBody: null, actorOpaqueToken: null, actorGrantFail: false, actorGrantEmpty: false, opaqueTokens: false, opaqueSubject: null, backendCredentialReflection: false, backendCredentialValue: null, hostileToolName: false, credentialToolName: false, challengeCredential: false, backendCredentialKey: false, backendPayload: null };
+const knob = { flowDelayMs: 0, exchangeEcho: false, exchangeEchoOpaque: null, exchangeReflection: null, exchangeEchoNonString: false, exchangeFail: false, exchangeCode: null, exchangeStatus: 400, doorMode: "ok", delayMs: 0, refusalEcho: false, actorControlStatus: 0, actorControlBody: null, actorOpaqueToken: null, actorGrantNonString: false, actorGrantFail: false, actorGrantEmpty: false, opaqueTokens: false, opaqueSubject: null, backendCredentialReflection: false, backendCredentialValue: null, hostileToolName: false, credentialToolName: false, challengeCredential: false, backendCredentialKey: false, backendPayload: null };
 const resetKnobs = () => {
-  Object.assign(knob, { flowDelayMs: 0, exchangeEcho: false, exchangeEchoOpaque: null, exchangeReflection: null, exchangeFail: false, exchangeCode: null, exchangeStatus: 400, doorMode: "ok", delayMs: 0, refusalEcho: false, actorControlStatus: 0, actorControlBody: null, actorOpaqueToken: null, actorGrantFail: false, actorGrantEmpty: false, opaqueTokens: false, opaqueSubject: null, backendCredentialReflection: false, backendCredentialValue: null, hostileToolName: false, credentialToolName: false, challengeCredential: false, backendCredentialKey: false, backendPayload: null });
+  Object.assign(knob, { flowDelayMs: 0, exchangeEcho: false, exchangeEchoOpaque: null, exchangeReflection: null, exchangeEchoNonString: false, exchangeFail: false, exchangeCode: null, exchangeStatus: 400, doorMode: "ok", delayMs: 0, refusalEcho: false, actorControlStatus: 0, actorControlBody: null, actorOpaqueToken: null, actorGrantNonString: false, actorGrantFail: false, actorGrantEmpty: false, opaqueTokens: false, opaqueSubject: null, backendCredentialReflection: false, backendCredentialValue: null, hostileToolName: false, credentialToolName: false, challengeCredential: false, backendCredentialKey: false, backendPayload: null });
   actorGrantPosts = [];
   actorToolsPosts = [];
   actorWhoamiPosts = [];
@@ -63,13 +63,14 @@ before(async () => {
         if (p.get("client_secret") && p.get("client_secret") !== SIGNIN_SECRET) return reply(res, 401, { error: "invalid_client" });
         if (createHash("sha256").update(p.get("code_verifier")).digest("base64url") !== challenge) return reply(res, 400, { error: "invalid_grant" });
         const now = Math.floor(Date.now() / 1000);
-        return reply(res, 200, { id_token: knob.opaqueTokens ? jwt({}) : knob.opaqueSubject ?? jwt({ iss: base, sub: "stub-user", aud: "signin-client", iat: now, exp: now + 300 }) });
+        return reply(res, 200, { id_token: knob.opaqueTokens ? jwt({}) : knob.opaqueSubject === "non-string" ? { authorization: SIGNIN_SECRET } : knob.opaqueSubject ?? jwt({ iss: base, sub: "stub-user", aud: "signin-client", iat: now, exp: now + 300 }) });
       }
       if (req.headers.authorization !== basicOf("agent-client", AGENT_SECRET)) return reply(res, 401, { error: "invalid_client" });
       if (p.get("grant_type") === "client_credentials") {
         actorGrantPosts.push(Object.fromEntries(p));
         if (knob.actorGrantFail) return reply(res, 400, { error: "invalid_client" });
         if (knob.actorGrantEmpty) return reply(res, 200, { token_type: "Bearer" });
+        if (knob.actorGrantNonString) return reply(res, 200, { access_token: { authorization: AGENT_SECRET }, token_type: "Bearer" });
         const now = Math.floor(Date.now() / 1000);
         const actor = knob.actorOpaqueToken ?? jwt({ iss: base, sub: "agent-client", aud: `${base}/gw/mcp`, scope: p.get("scope"), iat: now, exp: now + 300 });
         minted.add(actor);
@@ -78,6 +79,7 @@ before(async () => {
       if (knob.exchangeCode) return reply(res, knob.exchangeStatus, { error: knob.exchangeCode });
       if (knob.exchangeEchoOpaque) return reply(res, 400, { error: "invalid_request", error_description: `Rejected an unlabelled opaque original: ${p.get("subject_token")} / ${encodeURIComponent(p.get("subject_token"))}` });
       if (knob.exchangeReflection) return reply(res, 400, { error: "invalid_request", error_description: knob.exchangeReflection });
+      if (knob.exchangeEchoNonString) return reply(res, 200, { access_token: { authorization: AGENT_SECRET }, token_type: "Bearer" });
       if (knob.exchangeEcho) return reply(res, 400, { error: "invalid_request", error_description: `the secret was ${AGENT_SECRET}, Authorization: Basic ${Buffer.from("upstream-client:upstream-secret").toString("base64")} and the password ${PASSWORD}` });
       if (knob.exchangeFail) return reply(res, 400, { error: "invalid_target", error_description: "audience value is invalid" });
       lastExchange = Object.fromEntries(p);
@@ -344,6 +346,27 @@ test("a failed actor grant stops the run and never sends either actor header", a
   assert.equal(hits["/gw/mcp"], beforeDoor);
   assert.equal(actorToolsPosts.length, 0);
   assert.equal(actorWhoamiPosts.length, 0);
+});
+
+test("non-string ID, exchanged and actor tokens are issuer errors, never Bearer [object Object] calls", async () => {
+  for (const [shape, setup, failedFrame, remaining] of [
+    ["agent", () => { knob.opaqueSubject = "non-string"; }, "signin", ["exchange", "door", "refused"]],
+    ["agent", () => { knob.exchangeEchoNonString = true; }, "exchange", ["door", "refused"]],
+    ["actor", () => { knob.actorGrantNonString = true; }, "actor-grant", ["door", "whoami", "refused"]],
+  ]) {
+    resetKnobs(); setup();
+    const beforeDoor = hits[`${shape === "actor" ? "/gw" : "/agent"}/mcp`];
+    const run = await runReal(cfg(), { shape, refusal: true });
+    assert.equal(run.ok, false);
+    const failed = run.frames.find((frame) => frame.id === failedFrame);
+    assert.equal(failed.state, "error");
+    assert.match(failed.summary, /call failed/, "upstream error text is withheld because it can reflect credentials");
+    assert.equal(failed.token, undefined);
+    assert.equal(run.frames.filter((frame) => remaining.includes(frame.id)).every((frame) => frame.state === "skipped"), true);
+    assert.equal(hits[`${shape === "actor" ? "/gw" : "/agent"}/mcp`], beforeDoor);
+    assert.equal(JSON.stringify(run).includes("[object Object]"), false);
+    noSecrets(run);
+  }
 });
 
 test("an empty actor issuance response is a checked error, not a Bearer undefined gateway call", async () => {

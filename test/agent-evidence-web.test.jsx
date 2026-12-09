@@ -89,7 +89,7 @@ describe("Real Evidence secrecy and inferred backend token", () => {
     expect(row.querySelector(".rr__out")).toHaveAttribute("data-state", "ok");
     expect(row).toHaveTextContent("→ 502");
     expect(row).not.toHaveTextContent("Failed");
-    expect(screen.getByTestId("now-line")).toHaveTextContent("including its deliberate CONTROL refusal");
+    await waitFor(() => expect(screen.getByTestId("now-line")).toHaveTextContent("including its deliberate CONTROL refusal"));
   });
 
   it("a single-character opaque original leaves CONTROL metadata, Agent wording and Run record in agreement", async () => {
@@ -99,7 +99,7 @@ describe("Real Evidence secrecy and inferred backend token", () => {
     run.evidenceHops = buildRealEvidence(run);
     setup("actor", run);
     await waitFor(() => expect(screen.getByTestId("evidence-count").textContent).toBe(`${run.evidenceHops.length} of ${run.evidenceHops.length} hops`));
-    expect(screen.getByTestId("now-line")).toHaveTextContent("including its deliberate CONTROL refusal");
+    await waitFor(() => expect(screen.getByTestId("now-line")).toHaveTextContent("including its deliberate CONTROL refusal"));
     fireEvent.click(screen.getByTestId("toggle-run-record"));
     const row = screen.getByTestId(`rr-row-${run.evidenceHops.length}`);
     expect(row).toHaveTextContent("CONTROL completed");
@@ -124,6 +124,31 @@ describe("Real Evidence secrecy and inferred backend token", () => {
     expect(row).not.toHaveTextContent("CONTROL completed");
   });
 
+  it("an operational Real failure stays an error everywhere, never a policy denial", async () => {
+    const run = realRun("actor");
+    run.ok = false;
+    run.frames = [{ n: 3, id: "actor-grant", state: "error", title: "Actor issuance failed", summary: "Issuer replied HTTP 500", request: { method: "POST", url: "https://pf.example/as/token.oauth2" }, response: { status: 500 } }];
+    run.evidenceHops = buildRealEvidence({ shape: "actor", frames: run.frames });
+    setup("actor", run);
+    await screen.findByText(/finished with an error: HTTP 500/);
+    expect(screen.getByTestId("turn-answer-text")).not.toHaveTextContent("refused");
+    expect(screen.getByTestId("turn-answer-text").parentElement).not.toHaveTextContent("DENY");
+    await waitFor(() => expect(screen.getByTestId("verdict-announce")).toHaveTextContent("ERROR"));
+    expect(screen.getByTestId("verdict-announce")).not.toHaveTextContent("DENY");
+    fireEvent.click(screen.getByRole("button", { name: "Console view" }));
+    await waitFor(() => expect(screen.getByTestId("console-progress-status")).toHaveTextContent("operational failure"));
+    expect(screen.getByTestId("now-line")).toHaveTextContent(/Run failed/i);
+    expect(screen.getByTestId("now-line")).not.toHaveTextContent(/refused|stopped/i);
+  });
+
+  it("a Mock refusal keeps its existing refusal wording", async () => {
+    api({ id: "mock-denied", scenario: "happy-read", ok: false, http: 500, hops: [], evidenceHops: [{ n: 1, kind: "gateway-check", from: "gateway", to: "privilege", verdict: "deny", title: "Explicit deny", response: { status: 500 } }] });
+    render(<AgentEvidence catalog={{ scenarios }} source="mock" onRan={() => {}} />);
+    fireEvent.change(screen.getByRole("combobox", { name: "All prompts" }), { target: { value: "mock-happy-read" } });
+    await screen.findByText(/finished: refused/);
+    await waitFor(() => expect(screen.getByTestId("verdict-announce")).toHaveTextContent("REFUSED"));
+  });
+
   it("two-token runs get one New token plus issued tokens; Agent-side has no replacement; diagrams name inferred hops", async () => {
     for (const shape of ["actor", "agent"]) {
       const run = realRun(shape);
@@ -131,7 +156,7 @@ describe("Real Evidence secrecy and inferred backend token", () => {
       await screen.findByTestId("evidence-count");
       await waitFor(() => expect(screen.getByTestId("evidence-count").textContent).toBe(`${run.evidenceHops.length} of ${run.evidenceHops.length} hops`));
       expect(screen.getByTestId("now-line")).toHaveAttribute("data-state", "done");
-      expect(screen.getByTestId("now-line")).toHaveTextContent("Run completed.");
+      await waitFor(() => expect(screen.getByTestId("now-line")).toHaveTextContent("steps ran"));
       expect(screen.getByTestId("now-line")).not.toHaveTextContent("including its deliberate CONTROL refusal");
       fireEvent.click(screen.getByTestId("evtab-tokens"));
       expect(screen.queryAllByTestId(/^token-card-/)).toHaveLength(1);
@@ -158,6 +183,7 @@ describe("Real Evidence secrecy and inferred backend token", () => {
 
 beforeEach(() => {
   localStorage.clear();
+  localStorage.setItem("pfo.mode", "mock");
   sessionStorage.clear();
   // This suite covers the Details surface; the separate conversion suite covers the Console landing.
   sessionStorage.setItem("agentRun.console:pf-privilege-obo", JSON.stringify("details"));
@@ -273,7 +299,7 @@ describe("Agent + Evidence deterministic landing", () => {
     expect(screen.queryByTestId("turn")).toBeNull();
   });
 
-  it("Story starts on Agent + Evidence, and the raw Real frame tour is a separate teaching view", async () => {
+  it("Story starts on Console, and the raw Real frame tour is a separate teaching view", async () => {
     api();
     render(<App />);
     await screen.findByTestId("wtt-select");
@@ -281,9 +307,9 @@ describe("Agent + Evidence deterministic landing", () => {
     expect(screen.getByText(/The agent trades the person's ID token/)).toBeTruthy();
     fireEvent.click(activeShell().getByTestId("nav-agent"));
     fireEvent.click(activeShell().getByTestId("story-toggle-story"));
+    await waitFor(() => expect(document.querySelector('main[aria-label="Teaching and run logs"]').hidden).toBe(true));
     await screen.findByTestId("story-bar");
-    await waitFor(() => expect(document.querySelector('main[aria-label="Agent and Evidence"]')).toBeTruthy());
-    expect(document.querySelector('main[aria-label="Agent and Evidence"]').hidden).toBe(false);
+    expect(await screen.findByTestId("console-view")).toBeTruthy();
     expect(document.querySelector('main[aria-label="Teaching and run logs"]').hidden).toBe(true);
   });
 
