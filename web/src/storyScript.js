@@ -30,9 +30,9 @@ export const STEPS = [
   // ---- Part 1: the agent exchanges (shape: agent). The video's caption order: intro, run, sign-in, exchange, token, door, tools, refused frame, refused.
   { key: 'p1_intro', type: 'bubble', trigger: 'load', target: '[aria-label="All prompts"]', prefer: 'below', modes: ['real'], tab: 'agent' },
   { key: 'p1_run', type: 'bubble', trigger: 'load', target: RUN_BTN, prefer: 'above', modes: ['real'], tab: 'frames' },
-  { key: 'p1_signin', type: 'bubble', trigger: 'frame', popout: { frame: 1, section: 'Decoded' }, prefer: 'left', modes: ['real'] },
+  { key: 'p1_signin', type: 'bubble', trigger: 'frame', popout: { frame: 1, section: null }, prefer: 'left', modes: ['real'] },
   { key: 'p1_exchange', type: 'bubble', trigger: 'frame', popout: { frame: 2, section: 'Sent' }, prefer: 'left', modes: ['real'], lines: 'exchLines' },
-  { key: 'p1_token', type: 'bubble', trigger: 'frame', popout: { frame: 2, section: 'Decoded' }, prefer: 'left', modes: ['real'] },
+  { key: 'p1_token', type: 'bubble', trigger: 'frame', popout: { frame: 2, section: null }, prefer: 'left', modes: ['real'] },
   { key: 'p1_door', type: 'bubble', trigger: 'frame', popout: { frame: 3, section: null }, prefer: 'left', modes: ['real'] },
   { key: 'p1_tools', type: 'bubble', trigger: 'frame', popout: { frame: 3, section: 'Came back' }, prefer: 'left', modes: ['real'] },
   { key: 'p1_refused_frame', type: 'bubble', trigger: 'frame', target: '[data-testid=frame-4]', prefer: 'below', modes: ['real'] },

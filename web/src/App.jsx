@@ -28,7 +28,7 @@ export const STORY_PREFIX = "pfo";
 // The Real-or-mock modal (shared mode-modal) replaces the long simulation text; it stays off while Story is on.
 const MODE_LINES = {
   mock: "This lab is fully simulated: mock PingFederate, Privilege gateway and MCP backend run in-process, and every token is mock and labelled. Nothing leaves this machine; the configuration, refusals and log lines mirror what we measured on a real PingFederate-to-Privilege setup.",
-  real: "Live calls to your own PingFederate and Privilege gateway: a real sign-in as the person in this lab's .env, a real token exchange and a real door call. In this demo the issued subject and actor tokens are shown raw and decoded, without verifying their signatures. Passwords and client secrets are never shown; the made-up control credential is withheld too. What Privilege checked is inferred from accepted or refused, not reported by the gateway.",
+  real: "Live calls to your own PingFederate and Privilege gateway: a real sign-in as the person in this lab's .env, a real token exchange and a real door call. Subject, exchanged access and actor tokens stay server-side; their values and decodes are never shown. What changed compares selected original claim values with the replacement token's backend-reported claims on the server. Passwords and client secrets are never shown; the made-up control credential is withheld too. What Privilege checked is inferred from accepted or refused, not reported by the gateway.",
 };
 
 // If the Story chunk cannot load (the lab was rebuilt, a stale file name, the network) the page must survive: Demo mode is never taken down by Story.
@@ -236,7 +236,7 @@ export default function App() {
         {teachingShow === "real" ? (
           <RealObo onRan={ran} />
         ) : source === "real" ? (
-          <section className="card" data-testid="real-teaching-note"><h3>Run observability and the OBO teaching steps</h3><p>The landing runs every Real flow deterministically. The original raw-token inspector is on <b>Raw Real frames</b>; its existing numbered-frame tour stays there too.</p></section>
+          <section className="card" data-testid="real-teaching-note"><h3>Run observability and the OBO teaching steps</h3><p>The landing runs every Real flow deterministically. The raw request and response frames (with all original credentials hidden) are on <b>Raw Real frames</b>; its existing numbered-frame tour stays there too.</p></section>
         ) : (
           <>
             <ScenarioPicker scenarios={scenarioChoices} active={activeScenario} onSelect={(scenario, actorOutcome) => setActiveScenario(actorOutcome ? actorGroup(actorOutcome) : scenario)} />
@@ -263,7 +263,7 @@ export default function App() {
       </AgentEvidence> : <section className="card" aria-live="polite">Loading the lab…</section>}
       <footer className="app-footer">
         {source === "real"
-          ? "Demo tier · Real mode: live calls to your own tenant · issued subject and actor tokens intentionally shown raw and decoded · secrets withheld"
+          ? "Demo tier · Real mode: live calls to your own tenant · original tokens and decodes stay server-side · only backend-reported claims shown"
           : "Demo tier · everything simulated · mock tokens labelled · no live credentials"}
       </footer>
 

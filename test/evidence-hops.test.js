@@ -76,6 +76,19 @@ test("Mock Pass Agent Token: only the checks runChain computed become hops", () 
   valid(hops, true);
 });
 
+test("Mock one-token actor keeps its simulated subject-only comparison", () => {
+  const run = { id: "actor-one-token", ...runActorMock({ scenario: "actor-one-token", config: { ...DEFAULT_CONFIG }, summarizeToken }) };
+  assert.equal(run.actorToken, null, "this scenario sends no separate actor");
+  const exchange = buildMockEvidence(run).find((hop) => hop.kind === "token-exchange" && hop.from === "gateway");
+  const comparison = exchange.response.body.tokenClaimComparison;
+  assert.equal(comparison.title, "What changed");
+  assert.equal(exchange.response.body.simulated, true);
+  assert.equal(comparison.rows.length, 6);
+  assert.equal(comparison.rows.every((row) => Object.keys(row.incoming).join(",") === "subject"), true, "an absent actor invents no actor source column");
+  assert.equal(comparison.rows.find((row) => row.name === "aud").status, "Changed");
+  assert.equal(comparison.rows.find((row) => row.name === "act").incoming.subject.sub, "agent-client-example");
+});
+
 test("Mock two-token actor: separate subject and actor, then the observed 502 control; no backend hop", () => {
   const run = { id: "mock-actor", scenario: "actor-garbage-actor", actorScenario: true, ok: false, http: 502, tool: "whoami", token: { hash: "subject1", claims }, actorToken: { hash: "actor001", claims: { sub: "not-decoded" } }, headers: { Authorization: "Bearer <mock subject token>", "X-Actor-Token": "Bearer <mock garbage actor token>", "X-Actor-Token-Type": "urn:ietf:params:oauth:token-type:access_token" }, hops: [{ stage: "actor-grant", info: true, ok: true, control: true, reason: "Control: no PingFederate actor was issued" }, { stage: "actor-exchange", ok: false, reason: "Gateway HTTP 502 backend token exchange failed: the gateway did not validate it; the backend is not called." }], backend: null };
   const hops = buildMockEvidence(run);
@@ -102,33 +115,35 @@ test("Real frame states, skipped whoami and CONTROL completion are explicit", ()
   }
 });
 
-test("Real upstream errors and legacy original-token fixtures expose only the explicit issued subject, never error reflections or secrets", async () => {
+test("Real upstream errors and legacy original-token fixtures expose neither originals nor secrets", async () => {
   const raw = "eyJhbGciOiJub25lIn0.eyJzdWIiOiJwcml5YS5uYWlyIiwiYWN0Ijp7InN1YiI6ImFnZW50LWV4YW1wbGUifX0.sig";
   const opaque = "upstream-secret-bearer-value";
   const request = { method: "POST", url: "https://issuer.invalid/as/token.oauth2", params: [{ name: "subject_token", value: raw }, { name: "Authorization", value: `Bearer ${opaque}` }, { name: "password", value: "fixture-password-8" }, { name: "client_secret", value: "fixture-client-secret-9" }, { name: "code_verifier", value: "fixture-code-verifier-10" }], headers: { "X-Actor-Token": `Bearer ${opaque}` } };
   const hops = buildRealEvidence({ shape: "agent", frames: [
-    { n: 1, id: "signin", title: "Sign-in", state: "ok", summary: "Issued subject token shown", token: { raw, header: { alg: "none" }, claims: { sub: "original-user" } }, request, response: { status: 200 } },
+    { n: 1, id: "signin", title: "Sign-in", state: "ok", summary: "Original subject issued", token: { raw, header: { alg: "none" }, claims: { sub: "original-user" } }, request, response: { status: 200 } },
     { n: 2, id: "exchange", title: "Exchange", state: "error", summary: `Bearer ${raw}; next Bearer ${opaque}`, request, response: { status: 401, error: raw, arbitraryOpaque: "unrecognized-response-secret-11" } },
   ] });
-  assert.equal(hops[0].response.body.subject_token, raw, "the one explicit issuance field carries the issued subject");
+  assert.equal(hops[0].response.body.subject_token, undefined, "no issuance field carries an original token");
+  assert.match(hops[0].response.body.issuance, /not shown/);
   assert.equal(hops[1].response.body.subject_token, undefined, "an unsuccessful exchange invents no issued token");
   const { request: exchangeRequest, response: exchangeResponse, ...exchangeFrame } = hops[1];
-  assert.equal(exchangeRequest.params.find((p) => p.name === "subject_token").value, raw, "the authorized exchange subject field retains the issued value");
+  assert.equal(exchangeRequest.params.find((p) => p.name === "subject_token").value, "[hidden]", "the exchange keeps its parameter name, not its credential");
   for (const encoded of [raw, opaque, "fixture-password-8", "fixture-client-secret-9", "fixture-code-verifier-10", "unrecognized-response-secret-11"]) assert.equal(JSON.stringify([exchangeFrame, exchangeResponse.body]).includes(encoded), false, "unsupported fixture text and error reflections stay out of the projection");
   const text = JSON.stringify(hops);
   for (const secret of [opaque, "fixture-password-8", "fixture-client-secret-9", "fixture-code-verifier-10", "unrecognized-response-secret-11"]) assert.equal(text.includes(secret), false);
   const allParams = hops.flatMap((hop) => hop.request.params || []);
   const allHeaders = hops.flatMap((hop) => Object.entries(hop.request.headers || {}));
   for (const name of ["password", "client_secret", "code_verifier"]) {
-    assert.ok(allParams.some((p) => p.name === name && p.value === "<hidden>"), `${name} keeps its parameter name and hides its value`);
+    assert.ok(allParams.some((p) => p.name === name && p.value === "[hidden]"), `${name} keeps its parameter name and hides its value`);
   }
-  for (const name of ["Authorization", "X-Actor-Token"]) assert.ok(allHeaders.some(([key, value]) => key === name && value === "<hidden>"), `${name} stays a named hidden header outside this shape`);
+  for (const name of ["Authorization", "X-Actor-Token"]) assert.ok(allHeaders.some(([key, value]) => key === name && value === "Bearer [hidden]"), `${name} stays a named hidden header outside this shape`);
   assert.equal(JSON.stringify(request).includes(raw), true, "fixture is not mutated");
   assert.deepEqual(newTokenCards(hops), []);
   const { runToJson } = await import("../web/src/agent-run/runFile.js");
-  assert.equal(JSON.parse(runToJson({ hops })).hops[0].response.body.subject_token, raw, "Save run deliberately preserves only the authorized issuance");
+  assert.equal(JSON.parse(runToJson({ hops })).hops[0].response.body.subject_token, undefined, "Save run never preserves issuance credentials");
+  assert.equal(JSON.parse(runToJson({ hops })).hops[0].response.body.issuance, "Original token value and decode are not shown.");
   valid(hops, false, true);
-  assert.deepEqual(hops.flatMap((hop) => validateHop(hop, catalog, { tokens: "raw" })), [], "issued fields that passed the projection boundary remain schema-valid raw tokens");
+  assert.deepEqual(hops.flatMap((hop) => validateHop(hop, catalog, { tokens: "redact" })), [], "the redacted projection remains schema-valid");
 });
 
 test("Gateway Evidence: observed whoami then inferred exchange, New token, backend; exactly one New-token card", () => {
@@ -160,6 +175,17 @@ test("Gateway Evidence: observed whoami then inferred exchange, New token, backe
   const withoutWhoami = buildRealEvidence({ shape: "gateway", frames: [{ n: 1, id: "door", state: "ok", backend }] });
   assert.equal(withoutWhoami.length, 1, "a door response alone does not invent a gateway exchange or token");
   assert.equal(newTokenCards(withoutWhoami).length, 0);
+});
+
+test("New-token issuer is backend-only; configured issuer never fills an omission", () => {
+  const hops = buildRealEvidence({ shape: "gateway", issuer: "https://configured-issuer.invalid", tokenClaimComparison: { title: "What changed", rows: [{ name: "iss", incoming: { subject: "https://configured-issuer.invalid" }, outgoing: "not reported by the backend", status: "Not reported" }] }, frames: [{ n: 1, id: "whoami", state: "ok", title: "Backend answered", summary: "Backend answered", backend: { subject: "priya.nair" }, response: { status: 200 } }] });
+  const card = newTokenCards(hops)[0];
+  const projected = hops.find((hop) => hop.tokenView?.role === "New token");
+  assert.deepEqual(card.payload, { sub: "priya.nair" }, "only claims the backend actually reported enter the card");
+  assert.equal(JSON.stringify(hops).includes("configured-issuer.invalid"), true, "the comparison retains only the already-public projected claim fact");
+  assert.equal(projected.response.body.tokenClaimComparison.rows[0].status, "Not reported");
+  assert.equal(JSON.stringify(card.payload).includes("configured-issuer.invalid"), false);
+  valid(hops, false);
 });
 
 test("Agent-side explicitly has no new gateway token or extra card, even if a hostile fixture claims whoami answered", () => {

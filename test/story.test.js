@@ -64,6 +64,14 @@ test('story (rule 29): the first page the viewer sees, in Real and in Mock, has 
   assert.equal(captions.opening.header, 'On-behalf-of (OBO) in PingOne Privilege');
 });
 
+test('story: Real recording and live Story never seek a removed original-token decode', () => {
+  const video = readFileSync(join(root, 'video/take.py'), 'utf8');
+  const script = readFileSync(join(root, 'web/src/storyScript.js'), 'utf8');
+  assert.equal(video.includes('section("Decoded")'), false);
+  assert.equal(video.includes('claims_of('), false);
+  assert.doesNotMatch(script, /section:\s*['"]Decoded['"]/);
+});
+
 test('story: every step is well formed (a known trigger and type, Mock wording that exists, no twin keys)', () => {
   const captions = loadCaptions();
   const keys = steps.map((s) => s.key);
