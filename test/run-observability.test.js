@@ -267,7 +267,8 @@ test("observeRealRun: a malformed act (text) names no actor and its sub is never
   const at = "2026-11-22T10:00:00.000Z";
   const run = { user: "u", frames: [
     { n: 1, id: "signin", title: "Sign in", state: "ok", at, summary: "Signed in", token: { claims: { sub: "person-sub-123456" } }, response: { status: 200 } },
-    { n: 2, id: "exchange", title: "Exchange", state: "ok", at, summary: "Issued", token: { claims: { sub: "person-sub-123456", act: "{}" } }, response: { status: 200 } },
+    { n: 2, id: "exchange", title: "Exchange", state: "ok", at, summary: "Issued", response: { status: 200 } },
+    { n: 3, id: "whoami", title: "Backend", state: "ok", at, summary: "Claims returned", backend: { subject: "person-sub-123456", actor: "{}" }, response: { status: 200 } },
   ] };
   const ev = observeRealRun({ run });
   assert.ok(ev.every((e) => e.actClient === undefined), "no actor id from a text act");

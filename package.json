@@ -9,8 +9,9 @@
     "build": "vite build",
     "dev": "vite",
     "test": "npm run test:server && npm run test:web && npm run test:repo",
-    "test:server": "node --test --test-reporter=spec test/*.test.js",
-    "test:web": "vitest run",
+    "test:server": "node --test --test-reporter=spec test/*.test.js && node scripts/test-hop-detail.mjs",
+    "test:web": "cd web && vitest run --exclude src/agent-run/ConsoleViews.test.jsx && cd .. && node scripts/test-console-kit.mjs",
+    "test:pins": "node scripts/story-checkPin.mjs . && node scripts/run-observability-checkPin.mjs . && node scripts/check-new-kit-pins.mjs",
     "test:repo": "node scripts/repo-checks.mjs",
     "doctor": "node scripts/doctor.mjs",
     "reset": "node scripts/reset.mjs"
@@ -18,8 +19,14 @@
   "engines": {
     "node": ">=26"
   },
+  "comments": {
+    "jsdom": "Exact 26.1.0 matches the pinned shared-kit tests. jsdom 31 changes CSSOM longhand cleanup and transform spacing, making three copied-kit assertions fail; run the unmodified kit tests before lifting this pin."
+  },
   "dependencies": {
+    "@xyflow/react": "^12.12.1",
+    "elkjs": "0.12.2",
     "express": "^5.3.0",
+    "motion": "14.14.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "reactflow": "^11.11.4"
@@ -29,7 +36,7 @@
     "@testing-library/jest-dom": "^6.9.1",
     "@testing-library/react": "^16.3.3",
     "@vitejs/plugin-react": "^6.3.0",
-    "jsdom": "^31.0.0",
+    "jsdom": "26.1.0",
     "vite": "^8.3.8",
     "vitest": "^5.1.0"
   }

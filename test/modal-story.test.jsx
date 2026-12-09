@@ -41,7 +41,8 @@ describe("modal and Story", () => {
   it("no modal when /api/info fails: the mode is not known, so neither word is shown", async () => {
     stubFetch({ infoFails: true });
     render(<App />);
-    await waitFor(() => expect(screen.getByTestId("scenario-picker")).toBeTruthy());
+    await screen.findByText("Loading the lab…");
+    await waitFor(() => expect(document.querySelector(".agent-lab-root")).toBeNull());
     await new Promise((r) => setTimeout(r, 50));
     expect(screen.queryByTestId("mode-modal")).toBeNull();
   });

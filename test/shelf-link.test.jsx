@@ -14,6 +14,7 @@ beforeAll(() => {
   if (!HTMLElement.prototype.releasePointerCapture) HTMLElement.prototype.releasePointerCapture = () => {};
 });
 afterEach(() => cleanup());
+const activeShell = () => within(document.querySelector(".agent-lab-root > div:not([hidden])"));
 
 function stubFetch(shelf) {
   const calls = [];
@@ -32,20 +33,21 @@ describe("Shelf link in the header", () => {
   it("shows once in the top menu and opens the Demo Shelf from /api/shelf in a new tab", async () => {
     stubFetch({ shelfUrl: "https://shelf.example:8443/demo-shelf" });
     render(<App />);
-    const bar = within(await screen.findByTestId("top-menu"));
+    await screen.findByTestId("console-view");
+    const bar = within(activeShell().getByTestId("top-menu"));
     const link = await bar.findByRole("link", { name: "Shelf" });
     expect(link).toHaveAttribute("href", "https://shelf.example:8443/demo-shelf");
     expect(link).toHaveAttribute("target", "_blank");
-    expect(within(document.querySelector("header")).getAllByRole("link", { name: "Shelf" })).toHaveLength(1);
+    expect(activeShell().getAllByRole("link", { name: "Shelf" })).toHaveLength(1);
   });
 
   it("without a shelf URL there is no link, never a broken one", async () => {
     const calls = stubFetch({ shelfUrl: null });
     render(<App />);
-    await screen.findByTestId("top-menu");
+    await screen.findByTestId("console-view");
     await waitFor(() => expect(calls).toContain("/api/shelf"));
     await new Promise((r) => setTimeout(r, 30));
-    expect(screen.queryByRole("link", { name: "Shelf" })).toBeNull();
+    expect(activeShell().queryByRole("link", { name: "Shelf" })).toBeNull();
   });
 });
 

@@ -19,6 +19,9 @@ function forbiddenHostHits(text) {
   }
   return hits;
 }
+// The public product console is required user guidance, not a tenant identifier.
+// Keep every other pingone.com spelling forbidden, including environment hosts.
+const PUBLIC_CONSOLE = "https://console.privilege." + "pingone.com";
 const FORBIDDEN = [
   /pingone\.com(?!\.invalid)/,
   /procyon\.ai(?!\.invalid)/,
@@ -46,6 +49,8 @@ function walk(dir, out = []) {
 // The vendored conformance gate and the family attribution checker quote the
 // patterns they enforce (org names, attribution lines); skip them the same way.
 const VENDORED_ALLOWED = new Set(["standalone-ui.css", "demo-kit-conformance.mjs", "check-no-ai-attribution.sh", "check-ui-standard.sh", "safety.js", "FloatingDialog.jsx", "floating-dialog.css", "floating-dialog.test.jsx", "geometry.js", "useFloatingPanel.js", "TalkTrackDialog.jsx"]); // the shared floating-dialog components mention their origin (AI-DEMO2) in comments by design; they are pinned by sha
+// These newly vendored kits also keep their canonical provenance comments. The complete byte-for-byte pin check is scripts/check-new-kit-pins.mjs.
+const NEW_PINNED_KIT_DIRS = ["web/src/agent-run/", "web/src/evidence/", "web/src/diagram-kit/", "web/src/top-menu/", "web/src/error-boundary/", "server/src/vendor/", "server/test/"];
 
 let files = 0;
 for (const file of walk(root)) {
@@ -53,8 +58,8 @@ for (const file of walk(root)) {
   files++;
   // The vendored family stylesheet is canonical and shared; its comments name
   // other projects by design. Drift is caught separately by check-css/vendored sha.
-  const text = readFileSync(file, "utf8");
-  if (VENDORED_ALLOWED.has(file.split("/").pop()) || file.endsWith("repo-checks.mjs")) continue;
+  const text = readFileSync(file, "utf8").split(PUBLIC_CONSOLE).join("");
+  if (VENDORED_ALLOWED.has(file.split("/").pop()) || file.endsWith("repo-checks.mjs") || file.endsWith("check-new-kit-pins.mjs") || NEW_PINNED_KIT_DIRS.some((dir) => file.startsWith(join(root, dir)))) continue;
   const hostHits = forbiddenHostHits(text);
   if (hostHits.length) failures.push(`${file}: non-proxy ping-devops.com host(s): ${[...new Set(hostHits)].join(", ")}`);
   for (const re of FORBIDDEN) {

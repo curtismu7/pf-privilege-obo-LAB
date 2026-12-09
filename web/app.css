@@ -467,6 +467,12 @@ input {
   overflow: auto;
 }
 
+.real-admin-lookup { display: grid; gap: 8px; margin-top: 16px; }
+.real-admin-lookup details { border-top: 1px solid var(--control-border); padding-top: 10px; }
+.real-admin-lookup summary { cursor: pointer; font-weight: 700; overflow-wrap: anywhere; }
+.real-admin-lookup p { max-width: 75ch; overflow-wrap: anywhere; }
+.real-admin-lookup summary .hint { font-weight: 400; }
+
 /* Run observability (rule 27): the slot under the run and the Re-read control. */
 .run-obs-slot { margin-top: 28px; }
 .run-obs-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 8px; }

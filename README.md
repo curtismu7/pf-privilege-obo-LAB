@@ -31,6 +31,14 @@ backend when reached, with no fabricated Pass Agent Token checks. Unreached orig
 The Issues panel is the customer story: what Privilege does here, what it can't (yet), and every
 trap that cost us time — with the fix for each.
 
+## Console and Agent + Evidence
+
+The landing view is the shared **Console**: request-flow diagram, presets, persistent Chat, Agent activity and Active Tokens. **Show details** opens the same run's Agent + Evidence views: **Sequence**, **Movie reel**, **Topology**, **Tokens** and **Flow**, with Run record off by default. **All prompts** covers every Mock scenario and, in Real mode, every `Real:` flow. Presets fill and send the prompt immediately; exact composer text also runs, while unknown text starts nothing. There is no model and no new credential or setting.
+
+Evidence projects the existing run results without adding checks. Mock includes its skipped checks, explicitly marked not-run, and never invents issuer operations for the made-up-bearer or two-token actor controls. Real derives hops only from returned frames and marks skipped frames as not reached with no check claimed. Its intentionally displayed issued subject and actor tokens use the shared token viewer. Raw Real frames retain their numbered request/response inspector; **Teaching + logs** retains the opening lesson, Steps, simulated run, trace and observability, with the talk track in the header. Switching Console/Details retains the conversation, draft and evidence; Reset clears every tab. Completed Mock results rebuild on reload. Real is never replayed, and selecting Real alone issues no tokens.
+
+The `agent-run`, `evidence`, `diagram-kit`, `top-menu`, `error-boundary` and `hop-detail` files are vendored byte for byte from AI-DEMO-Standalone `7ef5533a29f9798fa8d3698edda88f6a36294c36`. `npm run test:pins` verifies them against that immutable commit; `npm run test:web` runs the unchanged pinned Console tests in an external monorepo-shaped harness.
+
 ## Run
 
 ```bash
@@ -54,7 +62,7 @@ Mock / Real toggle in the header.
 - **Mock** (default): the simulated chain above. Everything runs in-process against `.example` hosts; nothing leaves the
   machine. Mock tokens are labelled (`mock: true`).
 - **Real**: one live on-behalf-of run against your own tenant, shown as numbered frames (open one for what was sent,
-  what came back, the decoded token and the spec notes). It is available only when this lab's own `.env` is filled in
+  what came back, issued-token Encoded/Decoded panes, backend whoami claims and the spec notes on **Raw Real frames**). It is available only when this lab's own `.env` is filled in
   (copy `.env.example`); otherwise Real is disabled with a reason and `POST /api/mode {"source":"real"}` answers 409.
   - **Agent-side (Pass Agent Token):** sign in as a person (PingFederate pi.flow), the agent makes the RFC 8693 exchange,
     the token goes to the Privilege door, which lists tools. Optionally a made-up token is refused.
@@ -62,8 +70,7 @@ Mock / Real toggle in the header.
     backend reports the claims it received (subject, audience, the nested `act` chain).
   - **Two tokens (actor):** reuses the Gateway OBO door and settings. After the normal sign-in and agent exchange, the agent client makes a separate `client_credentials` grant with `resource=<gateway door>` and `scope=mcp`. `tools/list` and then `whoami` carry `Authorization: Bearer <agent token>`, `X-Actor-Token: Bearer <actor token>` and `X-Actor-Token-Type: urn:ietf:params:oauth:token-type:access_token`. The garbage-actor control reuses a valid subject; HTTP 502 is its expected refusal and ends that control without `whoami`.
   - Real reaches only the hosts named in the settings (the PingFederate issuer and the door hosts; the netguard allows exactly those, and Mock takes them away again).
-    Tokens are shown in full (this is a demo; the family shows tokens raw) next to their decoded claims. Client secrets
-    and the person's password are write-only: never returned, shown or logged. Actor issuance is `info`, not an allow decision; gateway replies are `response` rows rather than product-log evidence.
+    This demo intentionally displays its genuinely issued subject ID/access tokens and separate actor token, raw and decoded, in their issuance evidence and downstream `Authorization` / `X-Actor-Token` transport. Decoding is explanatory, not signature verification. Gateway shapes show one New-token card populated only from backend `whoami` claims; Agent-side explicitly has no replacement-token card. Passwords, client secrets, authorization codes, PKCE verifiers and made-up control credentials stay server-side and are excluded from logs, observability and Save run. Actor issuance is `info`, not an allow decision; gateway replies are `response` rows rather than product-log evidence.
     What Privilege checked is not reported as if the gateway said it: a real gateway returns no
     per-check detail, so the door frame says accepted or refused and labels the checks inferred.
   - Docker: `docker compose up --build -d` reads `.env` through compose's `env_file` (optional; needs Compose 2.24 or later). Compose treats `$` and ` #` in values specially, so single-quote a password or secret that contains them. The publish stays `127.0.0.1` only.
@@ -71,7 +78,7 @@ Mock / Real toggle in the header.
 
 ## What each layer logged for this run (rule 27)
 
-Under the run the page shows `RunObservability`, the family's shared panel (vendored byte for byte from AI-DEMO-Standalone `shared/run-observability`:
+On **Teaching + logs**, under the run the page shows `RunObservability`, the family's shared panel (vendored byte for byte from AI-DEMO-Standalone `shared/run-observability`:
 `web/src/run-observability/`, the core `server/src/runObservability.js`, the log readers `server/src/runObservabilityReaders.js` and
 `scripts/run-observability-checkPin.mjs`, pinned by `run-observability.sha256`; `test/run-observability.test.js` calls `checkPin`). It lists, for the
 latest run in the current mode, what each of six layers (person, agent, Authorize, Privilege, agent gateway, resource server) left behind, in time

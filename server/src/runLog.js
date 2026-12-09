@@ -122,13 +122,12 @@ const REPLY = 'This is a reply the lab received, not a log line';
 
 export function observeRealRun({ run }) {
   const out = [];
-  // Ids come from the claims the lab received: the person's sub from the sign-in's ID token (else the exchange's), the actor only from an act claim.
-  const signin = run.frames.find((f) => f.id === 'signin' && f.token?.claims);
-  const exchange = run.frames.find((f) => f.id === 'exchange' && f.token?.claims);
-  const sub = str(signin?.token.claims.sub) || str(exchange?.token.claims.sub);
-  const act = exchange?.token.claims.act;
+  // No original tokens or claims are held. Correlate the only claims the backend reported through whoami.
+  const seen = run.frames.find((f) => f.id === 'whoami' && f.state === 'ok' && f.backend)?.backend;
+  const sub = str(seen?.subject);
+  const act = seen?.actor;
   const actClient = act && typeof act === 'object' ? str(act.sub) : undefined;
-  const actor = actClient || sub;
+  const actor = actClient || str(seen?.clientId) || sub;
   for (const f of run.frames) {
     const spec = FRAME[f.id];
     let outcome = OUTCOME[f.state];
@@ -153,13 +152,13 @@ export function observeRealRun({ run }) {
     if (f.id === 'whoami' && f.state !== 'ok') layer = 'gateway';
     // The made-up-credential control is the lab's own check that the door refuses, not part of the person's or the agent's run: it stays a genuine door
     // answer (a 401 is the door's refusal) and says plainly that the lab sent it on purpose. The summary counts include it.
-    if (f.id === 'refused') message = `Control: the lab sent a made-up credential on purpose; the door is expected to refuse it. ${said}. ${REPLY}`;
+    if (f.id === 'refused') message = `Control: the lab sent a made-up credential on purpose; the door is expected to refuse it. ${f.controlCompleted === true ? 'The expected control completed (the gateway reply is still a refusal).' : 'The expected control result did not occur.'} ${said}. ${REPLY}`;
     // A call the run's deadline stopped was never made: there is no reply, and the row says so.
     if (f.deadline) message = `${f.title}: the run's deadline passed before this call could start, so it was not made. There is no reply to show`;
     // A call that got no reply (a timeout, a connection failure, a call the deadline stopped) is `no-reply` on the stdout line, not a decision.
     const noReply = f.state === 'error' && typeof f.response?.status !== 'number';
     out.push({ at: f.at, layer, check: spec.check, outcome, level: f.state === 'error' ? 'WARN' : undefined, ...(noReply ? { result: 'no-reply' } : {}), product: spec.product, actor: f.id === 'signin' ? sub : actor, actClient, sub, message,
-      detail: { frame: f.n, status: f.response?.status, ...(f.id === 'exchange' && f.state === 'error' && typeof f.response?.error === 'string' ? { error: text(f.response.error, 40) } : {}), ...(f.id === 'refused' ? { control: true } : {}) } });
+      detail: { frame: f.n, status: f.response?.status, ...(f.id === 'exchange' && f.state === 'error' && typeof f.response?.error === 'string' ? { error: text(f.response.error, 40) } : {}), ...(f.id === 'refused' ? { control: true, controlCompleted: f.controlCompleted === true } : {}) } });
   }
   return out;
 }

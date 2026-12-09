@@ -1,7 +1,8 @@
-import React, { lazy, Suspense, useEffect, useRef, useState } from "react";
-import TopMenu from "./top-menu/TopMenu.jsx";
+import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import ShelfLink from "./components/ShelfLink.jsx";
-import StoryToggle, { storyKey } from "./story/StoryToggle.jsx";
+import { storyKey } from "./story/StoryToggle.jsx";
+import "./agent-run/console.css";
+import "./evidence/evidence.css";
 import TalkTrackDialog from "./talk-track/TalkTrackDialog.jsx";
 import VerifyMark from "./components/VerifyMark.jsx";
 import "./top-menu/top-menu.css";
@@ -18,6 +19,7 @@ import RunObservability from "./run-observability/RunObservability.jsx";
 import RunObsLoading from "./RunObsLoading.jsx";
 import { getDiagram } from "./diagram-data.js";
 import PrivilegeCheck from "./privilege-check/PrivilegeCheck.jsx";
+import AgentEvidence from "./AgentEvidence.jsx";
 
 // Story mode is loaded only when the viewer switches it on, so the page in Demo mode does not pay for it.
 const StoryRoot = lazy(() => import("./StoryRoot.jsx"));
@@ -26,7 +28,7 @@ export const STORY_PREFIX = "pfo";
 // The Real-or-mock modal (shared mode-modal) replaces the long simulation text; it stays off while Story is on.
 const MODE_LINES = {
   mock: "This lab is fully simulated: mock PingFederate, Privilege gateway and MCP backend run in-process, and every token is mock and labelled. Nothing leaves this machine; the configuration, refusals and log lines mirror what we measured on a real PingFederate-to-Privilege setup.",
-  real: "Live calls to your own PingFederate and Privilege gateway: a real sign-in as the person in this lab's .env, a real token exchange and a real door call. Tokens are shown in full (it is a demo); passwords and client secrets are never shown. What Privilege checked is inferred from accepted or refused, not reported by the gateway.",
+  real: "Live calls to your own PingFederate and Privilege gateway: a real sign-in as the person in this lab's .env, a real token exchange and a real door call. In this demo the issued subject and actor tokens are shown raw and decoded, without verifying their signatures. Passwords and client secrets are never shown; the made-up control credential is withheld too. What Privilege checked is inferred from accepted or refused, not reported by the gateway.",
 };
 
 // If the Story chunk cannot load (the lab was rebuilt, a stale file name, the network) the page must survive: Demo mode is never taken down by Story.
@@ -92,7 +94,7 @@ export default function App() {
   const [presenter, setPresenter] = useState(false);
   const [talkOpen, setTalkOpen] = useState(false);
   const [storyOn, setStoryOn] = useState(() => { try { return localStorage.getItem(storyKey(STORY_PREFIX)) === "story" || new URLSearchParams(window.location.search).has("story"); } catch { return false; } });
-  const [toggleKey, setToggleKey] = useState(0);
+  const [storyGeneration, remountStory] = useState(0);
   const [obs, setObs] = useState({ key: null, record: null }); // the record read for `key`: { record: null = no such run | the record | { error, message } }
   const [obsTarget, setObsTarget] = useState(undefined); // the run to read: its id, undefined = the newest run of this mode, null = an attempt that began no run
   const [obsTick, setObsTick] = useState(0); // bumped after each run, and by the Re-read button
@@ -100,6 +102,28 @@ export default function App() {
   const [obsBusy, setObsBusy] = useState(false);
   const [modeError, setModeError] = useState(null); // the server's reason when it refuses a mode switch (a Real run in flight)
   const [obsReadAt, setObsReadAt] = useState(null);
+  const [tab, setTab] = useState("agent");
+  const [teachingShow, setTeachingShow] = useState("flow");
+  const currentTab = tab;
+  // Reset belongs to the lab, not to the presence of an Agent conversation turn:
+  // Raw Real frames and Teaching + logs can own a run while the Agent is empty.
+  // Desktop TopMenu also emits this event after onReset; the pending request
+  // makes the Agent's resulting Start-over callback share the same reset.
+  const resetRequest = useRef(null);
+  const reset = useCallback(() => {
+    if (resetRequest.current) return resetRequest.current;
+    resetRequest.current = Promise.resolve();
+    setActiveScenario(null);
+    ran(undefined);
+    // Invalidate every run view before the server reset travels. The lab event
+    // also reaches an Agent on the phone layout, whose menu has no own bridge.
+    window.dispatchEvent(new CustomEvent("pfo:reset"));
+    window.dispatchEvent(new CustomEvent("lab:top-menu-reset"));
+    resetRequest.current = fetch("/api/reset", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })
+      .catch(() => null)
+      .finally(() => { resetRequest.current = null; });
+    return resetRequest.current;
+  }, []);
 
   useEffect(() => {
     const onKey = (e) => {
@@ -147,6 +171,7 @@ export default function App() {
   };
 
   const onView = (on) => {
+    if (on) setTab("agent");
     setStoryOn(on);
     try { localStorage.setItem(storyKey(STORY_PREFIX), on ? "story" : "demo"); } catch { /* storage blocked: the choice just does not persist */ }
   };
@@ -154,7 +179,7 @@ export default function App() {
   // `key`), so its own state matches the new Demo view.
   const leaveStory = () => {
     try { const u = new URL(window.location.href); if (u.searchParams.has("story")) { u.searchParams.delete("story"); window.history.replaceState(null, "", u); } } catch { /* no address to tidy */ }
-    setToggleKey((k) => k + 1);
+    remountStory((k) => k + 1);
     onView(false);
   };
 
@@ -172,49 +197,31 @@ export default function App() {
 
   const data = catalog.data;
   const actorGroup = (actorOutcome = "actor-two-tokens") => {
-    const outcome = data?.scenarios.find((s) => s.id === actorOutcome);
-    return outcome && { ...outcome, id: "actor-group", label: "Two tokens (actor)", actorOutcome };
+    const actors = (data?.scenarios || []).filter((s) => s.group === "Two tokens (actor)");
+    const outcome = actors.find((s) => s.id === actorOutcome) || actors[0];
+    return outcome && { ...outcome, id: "actor-group", label: "Two tokens (actor)", actorOutcome: outcome.id };
   };
   const selectActorOutcome = (actorOutcome) => setActiveScenario(actorGroup(actorOutcome));
-  const scenarioChoices = [...(data?.scenarios || []).filter((s) => !s.group), ...data?.scenarios.some((s) => s.group === "Two tokens (actor)") ? [actorGroup(activeScenario?.actorOutcome)] : []];
+  const scenarioChoices = [...(data?.scenarios || []).filter((s) => !s.group), ...((data?.scenarios || []).some((s) => s.group === "Two tokens (actor)") ? [actorGroup(activeScenario?.actorOutcome)] : [])];
   return (
     <div className="app">
-      <header className="shell-bar">
-        <div className="shell-brand">
-          <span className="brand-mark" aria-hidden="true">
-            ◆
-          </span>
-          On-behalf-of (OBO) in PingOne Privilege
-        </div>
-        <nav className="shell-nav" aria-label="Sections">
-          <a href="#flow" aria-current="page">
-            Flow
-          </a>
-          <a href="#steps">Steps</a>
-          <a href="#issues">Issues</a>
-        </nav>
-        <div className="shell-right">
-          <TopMenu
-            mode={{ value: source === "real" ? "real" : "mock", onChange: (m) => switchMode(m === "real" ? "real" : "mock"), realAvailable: info.data ? info.data.realAvailable !== false : null, realHint: info.data?.realReason || undefined }}
-            theme={{ value: theme, onChange: setTheme }}
-            present={{ active: presenter, onToggle: () => setPresenter((v) => !v), label: "Presenter (Alt+P)" }}
-          talkTrack={{ active: talkOpen, onToggle: () => setTalkOpen((v) => !v) }}
-            extra={<><label className="speed-control" htmlFor="speed">Speed
-              <select id="speed" value={speed} onChange={(e) => setSpeed(Number(e.target.value))}>
-                <option value={0.5}>0.5×</option>
-                <option value={1}>1×</option>
-                <option value={2}>2×</option>
-                <option value={4}>4×</option>
-              </select>
-            </label><StoryToggle key={toggleKey} prefix={STORY_PREFIX} onChange={onView} /></>}
-          >
-            <ShelfLink />
-            <VerifyMark id="pf-privilege-obo-lab" />
-          </TopMenu>
-        </div>
-      </header>
-      <div className="accent-rule" aria-hidden="true" />
-      <main>
+      {info.data && modeKnown ? <AgentEvidence
+        catalog={data} source={source} onRan={ran} onReset={reset} onActivate={() => setTab("agent")}
+        hidden={currentTab !== "agent"}
+        shellBar={{
+          brand: { mark: "PF", name: "On-behalf-of (OBO) in PingOne Privilege" },
+          nav: { items: [{ id: "agent", label: "Console" }, { id: "teaching", label: "Teaching + logs" }, { id: "real", label: "Raw Real frames" }], current: currentTab === "agent" ? "agent" : teachingShow, onSelect: (id) => { if (id === "agent") setTab("agent"); else { setTab("teaching"); setTeachingShow(id); } } },
+          mode: { value: source === "real" ? "real" : "mock", onChange: (m) => switchMode(m === "real" ? "real" : "mock"), realAvailable: info.data.realAvailable !== false, realHint: info.data.realReason || undefined },
+          theme: { value: theme, onChange: setTheme },
+          present: { active: presenter, onToggle: () => setPresenter((v) => !v), label: "Presenter (Alt+P)" },
+          talkTrack: { active: talkOpen, onToggle: () => setTalkOpen((v) => !v) },
+          demoStory: { value: storyOn ? "story" : "demo", onChange: (view) => onView(view === "story") },
+          onReset: reset,
+          extra: <><label className="speed-control" htmlFor="speed">Speed<select id="speed" value={speed} onChange={(e) => setSpeed(Number(e.target.value))}><option value={0.5}>0.5×</option><option value={1}>1×</option><option value={2}>2×</option><option value={4}>4×</option></select></label><ShelfLink /><VerifyMark id="pf-privilege-obo-lab" /></>,
+        }}
+        detailsFooter={<section className="card" data-testid="agent-issues"><details><summary>Issues and what Privilege does</summary><IssuesPanel issues={(data && data.issues) || []} does={(data && data.does) || []} cant={(data && data.cant) || []} /></details></section>}
+      >
+        <main id="teaching-main" aria-label="Teaching and run logs" hidden={currentTab !== "teaching"}>
 
         {source !== "real" && info.data && (info.data.gatewayCheckAvailable === false
           ? <section className="pcard" data-testid="privilege-check" aria-label="Privilege gateway"><h3>Privilege gateway</h3><p className="hint">This gateway check is Real-only and is not configured. Mock keeps working without it.</p></section>
@@ -226,8 +233,10 @@ export default function App() {
             {presenterSay(activeScenario) || "Pick a scenario and press Simulate."}
           </aside>
         )}
-        {source === "real" ? (
+        {teachingShow === "real" ? (
           <RealObo onRan={ran} />
+        ) : source === "real" ? (
+          <section className="card" data-testid="real-teaching-note"><h3>Run observability and the OBO teaching steps</h3><p>The landing runs every Real flow deterministically. The original raw-token inspector is on <b>Raw Real frames</b>; its existing numbered-frame tour stays there too.</p></section>
         ) : (
           <>
             <ScenarioPicker scenarios={scenarioChoices} active={activeScenario} onSelect={(scenario, actorOutcome) => setActiveScenario(actorOutcome ? actorGroup(actorOutcome) : scenario)} />
@@ -250,11 +259,12 @@ export default function App() {
         </div>
         <ChainSteps steps={(data && data.steps) || []} />
         <IssuesPanel issues={(data && data.issues) || []} does={(data && data.does) || []} cant={(data && data.cant) || []} />
-      </main>
+        </main>
+      </AgentEvidence> : <section className="card" aria-live="polite">Loading the lab…</section>}
       <footer className="app-footer">
         {source === "real"
-          ? "Demo tier · Real mode: live calls to your own tenant · demo tokens shown in full, secrets never"
-          : "Demo tier · everything simulated · mock tokens labelled · raw token bodies stay server-side"}
+          ? "Demo tier · Real mode: live calls to your own tenant · issued subject and actor tokens intentionally shown raw and decoded · secrets withheld"
+          : "Demo tier · everything simulated · mock tokens labelled · no live credentials"}
       </footer>
 
       <TalkTrackDialog isOpen={talkOpen} onClose={() => setTalkOpen(false)} talk={talkSteps} />
@@ -263,7 +273,7 @@ export default function App() {
       {storyOn ? (
         <StoryBoundary onExit={leaveStory}>
           <Suspense fallback={null}>
-            <StoryRoot mode={source === "real" ? "real" : "mock"} ready={Boolean(info.data)} onExit={leaveStory} prefix={STORY_PREFIX} />
+            <StoryRoot key={storyGeneration} mode={source === "real" ? "real" : "mock"} ready={Boolean(info.data)} onExit={leaveStory} prefix={STORY_PREFIX} />
           </Suspense>
         </StoryBoundary>
       ) : null}

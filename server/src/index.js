@@ -9,6 +9,7 @@ import * as privilege from "./privilege.js";
 import { installNetguard, netguardSelfTest, setAllowedOrigins } from "./netguard.js";
 import { readFileSettings, doorConfig, createRealDoor } from "./gatewayReal.js";
 import { oboConfig, publicView, runReal, NOT_CONFIGURED } from "./oboReal.js";
+import { buildMockEvidence, buildRealEvidence } from "./evidenceHops.js";
 import { runActorMock } from "./actorMock.js";
 import { createRunLog, observeMockRun, observeRealRun, buildRunRecord } from "./runLog.js";
 import { RunObsError } from "./runObservability.js";
@@ -188,6 +189,7 @@ export function buildServer({ netguard, runLog: injectedRunLog, runLogWrite, run
     try {
       const run = await runReal(cfg, { shape: body.shape, refusal: body.refusal === true });
       run.id = nextRunId();
+      run.evidenceHops = buildRealEvidence(run);
       if (startedIn === generation) {
         state.realRuns.push(run);
         if (state.realRuns.length > 20) state.realRuns.shift();
@@ -263,6 +265,7 @@ export function buildServer({ netguard, runLog: injectedRunLog, runLogWrite, run
     if (SCENARIOS.some((s) => s.id === scenario && s.group === "Two tokens (actor)")) {
       const actorRun = runActorMock({ scenario, config: cfg, summarizeToken: tokenSummary });
       const run = { id: nextRunId(), at: new Date().toISOString(), ...actorRun };
+      run.evidenceHops = buildMockEvidence(run);
       state.runs.push(run);
       if (state.runs.length > 200) state.runs.shift();
       runLog.recordRun({ source: "mock", runId: run.id, startedAt: run.at, events: observeMockRun({ run, who: { sub: "priya.nair", actor: cfg.agentClientId, actState: "object" }, minted: true }) });
@@ -329,8 +332,10 @@ export function buildServer({ netguard, runLog: injectedRunLog, runLogWrite, run
       token: tokenSummary(effToken),
       subjectToken: subjectToken ? tokenSummary(subjectToken) : null,
       // "What Privilege did": the simulated gateway call, drawn by the page (Rule 25).
-      trace: oboGatewayTrace({ token: effToken, tool: effectiveTool, config: cfg, result })
+      trace: oboGatewayTrace({ token: effToken, tool: effectiveTool, config: cfg, result }),
+      scenario: scenario || "happy-read"
     };
+    run.evidenceHops = buildMockEvidence(run);
     state.runs.push(run);
     if (state.runs.length > 200) state.runs.shift();
     // Rule 27: the lab minted a person token and an access token only when it built them itself (not a caller-supplied or garbage bearer).

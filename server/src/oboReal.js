@@ -10,7 +10,8 @@
 // Rules this file keeps (rule 19, and the lab's honesty rule):
 // - Settings come from this lab's own .env (or the environment). Nothing about a tenant is in the repo.
 // - A client secret and the person's password are never returned, logged or put in an error (write-only).
-//   Tokens ARE shown in full: this is a demo and the family shows tokens raw for education (owner, 2026-11-22).
+//   This demo intentionally displays PingFederate-issued subject and actor tokens, raw and decoded.
+//   Passwords, client secrets, sign-in codes, PKCE verifiers and the made-up control credential never leave this module.
 // - Redirects are never followed. Every call has a timeout and a size cap.
 // - What Privilege checked is not reported as if the gateway said it: a real gateway returns no per-check detail,
 //   so the door frame says "accepted" or "refused" and the checks are labelled inferred.
@@ -25,6 +26,7 @@ const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
 const ID = /^[A-Za-z0-9._:@-]{1,128}$/;
 const FLOW_ID = /^[A-Za-z0-9_-]{6,64}$/;
 const TARGET_PARAMS = new Set(["audience", "resource"]);
+// Credential hiding covers Basic as well as Bearer/DPoP, independent of header order or request User-Agent.
 export const MADE_UP_TOKEN = "not-a-valid-token";
 
 export const NOT_CONFIGURED = "Real is not configured. In this lab's .env set PFO_USER_NAME, PFO_USER_PASSWORD, PFO_OBO_ISSUER, PFO_OBO_SIGNIN_CLIENT, PFO_OBO_REDIRECT_URI, PFO_OBO_AGENT_CLIENT, PFO_OBO_AGENT_SECRET and at least one of PFO_OBO_AGENT_DOOR or PFO_OBO_GATEWAY_DOOR. Mock keeps working.";
@@ -92,6 +94,8 @@ export function oboConfig(text, env = {}) {
     signin: { client: s.PFO_OBO_SIGNIN_CLIENT, secret: s.PFO_OBO_SIGNIN_SECRET || "", auth: signinAuth, redirect: redirect.href },
     agentClient: { id: s.PFO_OBO_AGENT_CLIENT, secret: s.PFO_OBO_AGENT_SECRET },
     doors: { agent, gateway },
+    adminHost: s.PFO_OBO_PF_HOSTNAME || "",
+    adminAccess: s.PFO_OBO_PF_ADMIN_ACCESS || "",
   };
 }
 
@@ -103,6 +107,7 @@ export function publicView(cfg) {
     shapes: { agent: Boolean(cfg.doors.agent), gateway: Boolean(cfg.doors.gateway), actor: Boolean(cfg.doors.gateway) },
     user: cfg.user.name,
     issuerHost: new URL(cfg.issuer).host,
+    pingFederate: { address: cfg.adminHost || new URL(cfg.issuer).host, adminAccess: cfg.adminAccess || "Use your PingFederate administrative console and credentials (the lab does not hold them).", policy: "aiDemoPfGwOboPolicy", clients: ["pf-route-c-test", "privilege-gw-obo"] },
     doors: {
       agent: cfg.doors.agent ? { host: new URL(cfg.doors.agent.url).host, target: cfg.doors.agent.target, scope: cfg.doors.agent.scope } : null,
       gateway: cfg.doors.gateway ? { host: new URL(cfg.doors.gateway.url).host, target: cfg.doors.gateway.target, scope: cfg.doors.gateway.scope } : null,
@@ -112,18 +117,49 @@ export function publicView(cfg) {
 
 // ---- helpers ---------------------------------------------------------------------------------------------------
 
-const sha8 = (s) => createHash("sha256").update(s).digest("hex").slice(0, 8);
-export function decodeClaims(jwt) {
-  try { return JSON.parse(Buffer.from(String(jwt).split(".")[1], "base64url").toString("utf8")); } catch { return null; }
-}
-const tokenInfo = (jwt) => {
-  const claims = decodeClaims(jwt);
-  return { raw: String(jwt), hash: sha8(jwt), length: String(jwt).length, claims, lifetimeSec: claims && Number.isFinite(claims.exp) && Number.isFinite(claims.iat) ? claims.exp - claims.iat : null };
+// Issued-token display is deliberately scoped to sign-in, exchange and actor-grant frames.
+
+// OAuth error codes are useful only when they match the registry in RFC 6749 /
+// RFC 8693. An arbitrary upstream string is free text, not a safe code to echo.
+const OAUTH_ERRORS = new Set(["invalid_request", "invalid_client", "invalid_grant", "unauthorized_client", "unsupported_grant_type", "invalid_scope", "invalid_target", "access_denied", "server_error", "temporarily_unavailable"]);
+const oauthCode = (value) => OAUTH_ERRORS.has(value) ? value : null;
+const publicChallenge = (headers, door, secrets) => {
+  const present = challengeOf(headers).present;
+  const metadata = challengeOf(headers).params?.resource_metadata;
+  try {
+    const url = new URL(metadata);
+    if (!(url.protocol === "https:" || (url.protocol === "http:" && ["127.0.0.1", "localhost", "::1"].includes(url.hostname))) || url.username || url.password || url.origin !== new URL(door.url).origin || url.search || url.hash || secrets.exposes(url.href)) return { present };
+    return { present, params: { resource_metadata: url.href } };
+  } catch { return { present }; }
 };
 
-function scrubber(cfg, extra = []) {
-  const secrets = [cfg.user.password, cfg.agentClient.secret, cfg.signin.secret, ...extra].filter((x) => x && x.length >= 4);
-  return (text) => { let out = String(text ?? ""); for (const sec of secrets) out = out.split(sec).join("<redacted>"); return out; };
+function privateRegistry(cfg, extra = []) {
+  const tokens = [cfg.user.password, cfg.agentClient.secret, cfg.signin.secret, ...extra].filter((x) => typeof x === "string" && x.length > 0);
+  return {
+    remember(value) { if (typeof value === "string" && value.length > 0 && !tokens.includes(value)) tokens.push(value); },
+    exposes(value) {
+      const strings = [];
+      let visited = 0;
+      let truncated = false;
+      const walk = (part, depth = 0) => {
+        if (depth > 8 || visited++ > 1000) { truncated = true; return; }
+        if (typeof part === "string") strings.push(part.toLowerCase());
+        else if (Array.isArray(part)) part.forEach((item) => walk(item, depth + 1));
+        else if (part && typeof part === "object") Object.entries(part).forEach(([key, item]) => { walk(key, depth + 1); walk(item, depth + 1); });
+      };
+      walk(value);
+      // Exhausting the scan budget cannot establish that a hostile value is safe.
+      if (truncated) return true;
+      // Compare decoded values, not their JSON serialization: quotes, backslashes
+      // and control characters otherwise escape the credential and evade the guard.
+      return tokens.some((token) => {
+        const encoded = encodeURIComponent(token).toLowerCase();
+        const form = new URLSearchParams({ value: token }).toString().slice(6).toLowerCase();
+        const variants = [token.toLowerCase(), encoded, form];
+        return strings.some((part) => variants.some((v) => token.length < 4 ? part === v : part.includes(v)));
+      });
+    },
+  };
 }
 
 // A call that would START after the run's deadline is not made (each sequential call checks; sign-in alone is three of them).
@@ -186,7 +222,8 @@ async function signIn(cfg, until) {
   const t = await http(`${base}/as/token.oauth2`, { method: "POST", headers, body: form(params), until });
   let tok;
   try { tok = JSON.parse(t.text); } catch { tok = {}; }
-  if (!tok.id_token) throw new Error(`no ID token (HTTP ${t.status}, ${String(tok.error_description || tok.error || "no reason").slice(0, 120)})`);
+  if (!tok.id_token) throw new Error(`no ID token (HTTP ${t.status}, upstream error text withheld)`);
+  tokenText(tok.id_token, "id_token");
   return { idToken: tok.id_token };
 }
 
@@ -205,7 +242,9 @@ async function exchange(cfg, idToken, door, until) {
   });
   let j;
   try { j = JSON.parse(r.text); } catch { j = {}; }
-  return { status: r.status, accessToken: j.access_token || null, error: j.error_description || j.error || null, code: typeof j.error === "string" ? j.error.slice(0, 40) : null, params };
+  // OAuth `error` is a constrained code; description text is not and can reflect
+  // an opaque credential in arbitrarily encoded forms. Keep only the code.
+  return { status: r.status, accessToken: j.access_token || null, code: oauthCode(j.error), params };
 }
 
 async function rpc(url, token, method, params, until, actorToken = null) {
@@ -232,6 +271,35 @@ function challengeOf(headers) {
   const out = {};
   for (const m of raw.matchAll(/([a-z_]+)="([^"]*)"/gi)) out[m[1]] = m[2];
   return { present: Boolean(raw), scheme: raw.split(/[ ,]/)[0] || null, params: out };
+}
+
+// Project only a token this run actually received from PingFederate. Decoding is
+// explanatory, never verification; opaque values stay explicitly unreadable.
+const issuedToken = (kind, raw) => {
+  const text = String(raw);
+  const parts = text.split(".");
+  const decode = (part) => {
+    try {
+      const value = JSON.parse(Buffer.from(part, "base64url").toString("utf8"));
+      return value && typeof value === "object" && !Array.isArray(value) ? value : null;
+    } catch { return null; }
+  };
+  // A made-up opaque value can contain two dots. Only a decodeable three-part
+  // compact JWT gets claims; everything else is explicitly opaque/unreadable.
+  const decoded = parts.length === 3 ? { header: decode(parts[0]), claims: decode(parts[1]) } : null;
+  const jwt = Boolean(decoded?.header && decoded?.claims);
+  return { kind, raw: text, ...(jwt ? decoded : {}), note: jwt ? "Issued by PingFederate for this demo. Decoded without verifying its signature." : "Issued by PingFederate for this demo. This raw opaque token is not a decodable JWT; no claims are invented." };
+};
+
+// Hostile upstream replies are withheld at their typed sources above. Never
+// global-scrub a serialized run: issued values belong only in the explicit
+// issuance fields and the subject/actor request headers.
+
+function tokenText(value, name) {
+  // JSON technically permits another type here. It is not an OAuth token: never
+  // stringify an object into an apparent credential or a downstream Bearer header.
+  if (typeof value !== "string" || value.length === 0) throw new Error(`The issuer's ${name} was not a non-empty string.`);
+  return value;
 }
 
 // ---- the run ---------------------------------------------------------------------------------------------------
@@ -261,7 +329,7 @@ export async function runReal(cfg, { shape, refusal = false, deadlineMs = RUN_DE
   const door = shape === "actor" ? cfg.doors.gateway : cfg.doors[shape];
   const doorSetting = shape === "actor" ? "PFO_OBO_GATEWAY_DOOR" : `PFO_OBO_${shape.toUpperCase()}_DOOR`;
   if (!door) throw Object.assign(new Error(`the ${shape} shape is not configured (${doorSetting})`), { status: 409 });
-  const scrub = scrubber(cfg);
+  const secrets = privateRegistry(cfg, [MADE_UP_TOKEN]);
   const frames = [];
   const started = Date.now();
   let failed = false;
@@ -275,13 +343,14 @@ export async function runReal(cfg, { shape, refusal = false, deadlineMs = RUN_DE
     const t0 = Date.now();
     try {
       const f = await fn();
+      // f contains only typed, projected reply data; arbitrary upstream text is omitted at its source.
       add({ id, title, ms: Date.now() - t0, ...f });
       // A refused call stops the run too, except the made-up-token control, which is meant to be refused.
       if (f.state === "error" || (f.state === "refused" && id !== "refused")) failed = true;
       return f;
     } catch (err) {
       failed = true;
-      add({ id, title, ms: Date.now() - t0, state: "error", summary: scrub(err?.message || "failed").slice(0, 300), ...(err?.deadline ? { deadline: true } : {}) });
+      add({ id, title, ms: Date.now() - t0, state: "error", summary: err?.deadline ? "The run's deadline passed before this call could start, so it was not made." : "The call failed; error text is withheld because upstream free text can reflect credentials.", ...(err?.deadline ? { deadline: true } : {}) });
       return null;
     }
   };
@@ -290,14 +359,14 @@ export async function runReal(cfg, { shape, refusal = false, deadlineMs = RUN_DE
   await timed("signin", "Sign in as the person", async () => {
     const si = await signIn(cfg, deadline);
     idToken = si.idToken;
-    const info = tokenInfo(idToken);
+    secrets.remember(idToken);
     return {
       state: "ok",
-      summary: `Signed in. The ID token's subject is ${info.claims?.sub ?? "?"}, valid ${info.lifetimeSec ?? "?"} s.`,
+      summary: "Signed in. PingFederate issued the subject ID token; its raw value and decoded claims are shown for this demo.",
       request: { method: "POST", url: `${publicUrl(cfg.issuer)}/as/authorization.oauth2 → /pf-ws/authn/flows → /as/token.oauth2`, params: [
         { name: "client_id", value: cfg.signin.client }, { name: "response_mode", value: "pi.flow" }, { name: "username", value: cfg.user.name }, { name: "password", value: "<not shown>" },
       ] },
-      response: { status: 200 }, token: { kind: "ID token", ...info }, spec: [],
+      response: { status: 200 }, token: issuedToken("ID token", idToken), spec: [],
     };
   });
 
@@ -308,14 +377,14 @@ export async function runReal(cfg, { shape, refusal = false, deadlineMs = RUN_DE
       method: "POST", url: `${publicUrl(cfg.issuer)}/as/token.oauth2`,
       params: [
         { name: "client authentication", value: `client_secret_basic as ${cfg.agentClient.id}` },
-        ...Object.entries(x.params).map(([name, value]) => ({ name, value: value })),
+        ...Object.entries(x.params).map(([name, value]) => ({ name, value })),
         { name: "actor_token", value: "not sent" },
       ],
     };
-    if (!x.accessToken) return { state: "error", summary: `PingFederate refused the exchange (HTTP ${x.status}): ${scrub(x.error || "no reason").slice(0, 200)}`, request, response: { status: x.status, error: x.code }, spec: SPEC.exchange };
-    access = x.accessToken;
-    const info = tokenInfo(access);
-    return { state: "ok", summary: `Access token issued. sub ${info.claims?.sub ?? "?"}, act ${JSON.stringify(info.claims?.act ?? null)}, aud ${JSON.stringify(info.claims?.aud ?? null)}.`, request, response: { status: x.status }, token: { kind: "access token", ...info }, note: shape === "actor" ? "This exchange is still without an actor_token. The actor token goes only to the gateway in X-Actor-Token; the gateway includes it in its own exchange." : undefined, spec: [...SPEC.exchange, ...SPEC.token] };
+    if (!x.accessToken) return { state: "error", summary: `The PingFederate exchange refused (HTTP ${x.status}): ${x.code || "no error code"} (the upstream error text is withheld).`, request, response: { status: x.status, error: x.code }, spec: SPEC.exchange };
+    access = tokenText(x.accessToken, "access_token");
+    secrets.remember(access);
+    return { state: "ok", summary: "Subject access token issued. Its raw value and decoded claims are shown for this demo.", request, response: { status: x.status }, token: issuedToken("access token", access), note: shape === "actor" ? "This exchange is still without an actor_token. The actor token goes only to the gateway in X-Actor-Token; the gateway includes it in its own exchange." : undefined, spec: [...SPEC.exchange, ...SPEC.token] };
   });
 
   let actorToken = null;
@@ -330,17 +399,17 @@ export async function runReal(cfg, { shape, refusal = false, deadlineMs = RUN_DE
         until: deadline, method: "POST",
         headers: { "content-type": "application/x-www-form-urlencoded", authorization: basic(cfg.agentClient.id, cfg.agentClient.secret) }, body: form(params),
       });
-      let issued;
-      try { issued = JSON.parse(response.text); } catch { issued = {}; }
+      let grant;
+      try { grant = JSON.parse(response.text); } catch { grant = {}; }
       const publicRequest = request;
-      if (!issued.access_token) {
-        return { state: "error", summary: `PingFederate did not issue an access_token for the actor (HTTP ${response.status}): ${scrub(issued.error_description || issued.error || "no reason").slice(0, 200)}`, request: publicRequest, response: { status: response.status, error: issued.error ?? null }, spec: [] };
+      if (!grant.access_token) {
+        return { state: "error", summary: `PingFederate did not issue the access_token for the actor (HTTP ${response.status}; upstream error text withheld).`, request: publicRequest, response: { status: response.status, error: oauthCode(grant.error) }, spec: [] };
       }
-      actorToken = issued.access_token;
-      const info = tokenInfo(actorToken);
+      actorToken = tokenText(grant.access_token, "access_token");
+      secrets.remember(actorToken);
       return {
-        state: "ok", summary: `Actor token issued by the same PingFederate client. sub ${info.claims?.sub ?? "?"}, act ${JSON.stringify(info.claims?.act ?? null)}, scope ${info.claims?.scope ?? "?"}.`,
-        request: publicRequest, response: { status: response.status }, token: { kind: "actor access token", ...info }, isActor: true,
+        state: "ok", summary: "Actor token issued by the same PingFederate client. Its distinct raw value and decoded claims are shown for this demo.",
+        request: publicRequest, response: { status: response.status }, token: issuedToken("actor access token", actorToken), isActor: true,
         note: "The actor is the agent's own client-credentials token; PingFederate validates it during the gateway's exchange, not the gateway. This is not a SPIRE workload identity.", spec: SPEC.actor,
       };
     });
@@ -356,15 +425,18 @@ export async function runReal(cfg, { shape, refusal = false, deadlineMs = RUN_DE
       { name: "jsonrpc method", value: "tools/list" },
       ...(actor ? [{ name: "body", value: '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' }] : []),
     ] };
-    const challenge = { challenge: challengeOf(r.headers) };
+    const challenge = { challenge: publicChallenge(r.headers, door, secrets) };
     if (r.status === 401 || r.status === 403) return { state: "refused", summary: `The door refused the token: HTTP ${r.status}.`, request, response: { status: r.status, ...challenge }, spec: SPEC.refused };
     if (r.status !== 200) return { state: "error", summary: `The door answered HTTP ${r.status}, which is not an authorization decision.`, request, response: { status: r.status }, spec: [] };
     const list = r.json?.result?.tools;
     if (!Array.isArray(list)) {
-      const why = r.truncated ? "the reply was larger than the size cap" : r.json?.error ? `a JSON-RPC error: ${scrub(String(r.json.error.message ?? "").slice(0, 120))}` : "the reply was not a tools list";
+      const why = r.truncated ? "the reply was larger than the size cap" : r.json?.error ? "a JSON-RPC error (upstream error text withheld)" : "the reply was not a tools list";
+      if (r.json?.error && secrets.exposes(r.json.error.message)) return { state: "error", summary: "HTTP 200 contained a reflected credential, so the reply was withheld.", request, response: { status: 200 }, spec: [] };
       return { state: "error", summary: `HTTP 200, but ${why}, so nothing shows the token was accepted.`, request, response: { status: 200 }, spec: [] };
     }
-    const tools = list.slice(0, 40).map((t) => String(t?.name ?? "").slice(0, 120));
+    const tools = list.slice(0, 40).map((t) => String(t?.name ?? "").slice(0, 120)).filter((name) => /^[A-Za-z][A-Za-z0-9_.:-]{0,119}$/.test(name));
+    // A syntactically valid tool name can still exactly reflect an opaque token.
+    if (secrets.exposes(tools)) return { state: "error", summary: "The tools reply contained an original credential, so it was withheld.", request, response: { status: 200 }, spec: [] };
     return {
       state: "ok", summary: `Accepted: HTTP 200 with ${tools.length} tool${tools.length === 1 ? "" : "s"}.`, request,
       response: { status: 200, tools },
@@ -382,44 +454,60 @@ export async function runReal(cfg, { shape, refusal = false, deadlineMs = RUN_DE
         ...(actor ? [{ name: "X-Actor-Token", value: `Bearer ${actor}` }, { name: "X-Actor-Token-Type", value: "urn:ietf:params:oauth:token-type:access_token" }, { name: "body", value: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: door.tool, arguments: {} } }) }] : []),
         { name: "jsonrpc method", value: "tools/call" }, { name: "tool", value: door.tool },
       ] };
-      if (r.status === 401 || r.status === 403) return { state: "refused", summary: `The gateway refused the call: HTTP ${r.status}.`, request, response: { status: r.status, challenge: challengeOf(r.headers) }, spec: SPEC.refused };
-      if (r.status !== 200) return { state: "error", summary: `The gateway answered HTTP ${r.status}, which is not an authorization decision.`, request, response: { status: r.status, body: scrub(r.text).slice(0, 200) }, spec: [] };
+      if (r.status === 401 || r.status === 403) return { state: "refused", summary: `The gateway refused the call: HTTP ${r.status}.`, request, response: { status: r.status, challenge: publicChallenge(r.headers, door, secrets) }, spec: SPEC.refused };
+      if (r.status !== 200) return { state: "error", summary: `The gateway answered HTTP ${r.status}, which is not an authorization decision. The response body is withheld.`, request, response: { status: r.status }, spec: [] };
       const text = (r.json?.result?.content || []).map((c) => (c?.type === "text" ? c.text : "")).join("\n");
       let seen = null;
       try { seen = JSON.parse(text); } catch { seen = null; }
       if (!seen || typeof seen !== "object" || Array.isArray(seen) || typeof seen.subject !== "string") return { state: "error", summary: "The tool replied but not with the claims the backend saw.", request, response: { status: 200 }, spec: [] };
-      const backend = { verifiedBy: seen.verifiedBy ?? null, issuer: seen.issuer ?? null, subject: seen.subject ?? null, audience: seen.audience ?? null, clientId: seen.clientId ?? null, scope: seen.scope ?? null, actor: seen.actor ?? null };
+      // Inspect even fields that are not part of the public claims. The allowlist
+      // below then bounds every value (including the actor chain) before stringify.
+      if (secrets.exposes(seen)) return { state: "error", summary: "The backend reply contained an opaque original credential, so its claims were withheld.", request, response: { status: 200 }, spec: [] };
+      const claimText = (value) => typeof value === "string" ? value.slice(0, 1000) : null;
+      const publicActor = (value, depth = 0) => {
+        if (depth > 8 || !value || typeof value !== "object" || Array.isArray(value)) return null;
+        const sub = claimText(value.sub);
+        const act = publicActor(value.act, depth + 1);
+        return sub || act ? { ...(sub ? { sub } : {}), ...(act ? { act } : {}) } : null;
+      };
+      const audience = typeof seen.audience === "string" ? claimText(seen.audience) : Array.isArray(seen.audience) ? seen.audience.slice(0, 20).map(claimText).filter(Boolean) : null;
+      const backend = { verifiedBy: claimText(seen.verifiedBy), issuer: claimText(seen.issuer), subject: claimText(seen.subject), audience, clientId: claimText(seen.clientId), scope: claimText(seen.scope), actor: publicActor(seen.actor) };
       return { state: "ok", summary: `The backend verified the token itself. Subject ${backend.subject}, audience ${backend.audience}, actor ${JSON.stringify(backend.actor)}.`, request, response: { status: 200 }, backend, spec: shape === "actor" ? SPEC.actor : SPEC.token };
     });
   }
 
   if (refusal) {
-    await timed("refused", shape === "actor" ? "Send a valid subject with a made-up actor token" : "Try the same call with a made-up token", async () => {
+    await timed("refused", shape === "actor" ? "CONTROL: valid subject with a made-up actor token" : "CONTROL: try the same call with a made-up token", async () => {
       const actor = shownActor(true);
       const r = await rpc(door.url, shape === "actor" ? access : MADE_UP_TOKEN, "tools/list", {}, deadline, actor);
       const request = { method: "POST", url: publicUrl(door.url), params: [
-        { name: "Authorization", value: `Bearer ${shape === "actor" ? access : MADE_UP_TOKEN}` },
-        ...(actor ? [{ name: "X-Actor-Token", value: `Bearer ${actor}` }, { name: "X-Actor-Token-Type", value: "urn:ietf:params:oauth:token-type:access_token" }] : []),
+        { name: "Authorization", value: shape === "actor" ? `Bearer ${access}` : "<made-up credential>" },
+        ...(actor ? [{ name: "X-Actor-Token", value: "<made-up credential>" }, { name: "X-Actor-Token-Type", value: "urn:ietf:params:oauth:token-type:access_token" }] : []),
         { name: "jsonrpc method", value: "tools/list" },
       ] };
       const challenge = challengeOf(r.headers);
       let body = null;
       try { body = JSON.parse(r.text); } catch { body = null; }
-      const expectedActor502 = shape === "actor" && r.status === 502 && r.text.trimEnd() === "backend token exchange failed";
+      const expectedActor502 = shape === "actor" && r.status === 502 && r.text === "backend token exchange failed\n";
+      const expectedAgentRefusal = shape !== "actor" && (r.status === 401 || r.status === 403);
+      const controlCompleted = expectedActor502 || expectedAgentRefusal;
       const refused = r.status === 401 || r.status === 403 || expectedActor502;
       const controlSummary = expectedActor502 ? "Refused: HTTP 502. PingFederate refused the garbage actor during the gateway's exchange; the gateway did not validate the actor token. The backend was not called."
         : shape === "actor" && refused ? `Refused: HTTP ${r.status}. This direct gateway refusal is not the expected PingFederate actor-exchange HTTP 502.`
         : `Refused: HTTP ${r.status}${challenge.present ? " with a WWW-Authenticate challenge" : " (no challenge header)"}.`;
       return {
         state: refused ? "refused" : "error",
-        summary: refused ? controlSummary : `Expected a refusal but the door answered ${r.status}.`,
-        request, response: { status: r.status, challenge, error: body ? { error: body.error ?? null, error_description: body.error_description ?? null } : scrub(r.text).slice(0, 200) || null }, spec: shape === "actor" ? SPEC.actor : SPEC.refused,
+        controlCompleted,
+        summary: refused ? controlSummary : `Expected a refusal but the door answered ${r.status}. The response body is withheld.`,
+        request, response: { status: r.status, challenge: publicChallenge(r.headers, door, secrets), error: oauthCode(body?.error) }, spec: shape === "actor" ? SPEC.actor : SPEC.refused,
       };
     });
   }
 
-  const ok = frames.every((f) => f.state === "ok" || (f.id === "refused" && f.state === "refused"));
+  const ok = frames.every((f) => f.state === "ok" || (f.id === "refused" && f.state === "refused" && f.controlCompleted === true));
   const run = { shape, startedAt: new Date(started).toISOString(), at: new Date().toISOString(), ok, ms: Date.now() - started, frames, user: cfg.user.name };
-  // Defence in depth: whatever an upstream echoed, no secret survives in the serialized run.
-  return JSON.parse(scrub(JSON.stringify(run)));
+  // Only the three explicit issuance fields and the two typed subject/actor
+  // request headers may carry raw credentials. Never scrub whole serialized text:
+  // that would corrupt single-character tokens and legitimate prose.
+  return run;
 }
