@@ -1,0 +1,25 @@
+/* Lab-owned empty/Reset workspace; the pinned Console CSS and run dimensions stay unchanged. */
+.console-view[data-run="empty"] .console-journey { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.console-view[data-run="empty"] .console-journey li { padding-top: 7px; padding-bottom: 7px; }
+.console-view[data-run="empty"] .console-journey li span { display: none; }
+.console-view[data-run="empty"] .console-diagram__canvas { height: 160px !important; }
+.console-view[data-run="empty"] .console-diagram__resize { display: none; }
+.console-view[data-run="empty"] .console-grid { --console-row-height: clamp(170px, 24dvh, 240px) !important; --console-panel-height: clamp(170px, 24dvh, 240px) !important; }
+.console-view[data-run="empty"] .console-collapsible { --console-panel-height: clamp(170px, 24dvh, 240px) !important; }
+.console-view[data-run="empty"] .console-chat { height: var(--console-row-height); }
+.console-view[data-run="empty"] .console-chat__hint { display: none; }
+.console-view[data-run="empty"] :is(.console-prompts, .console-trace, .console-tokens) > .console-panel-body { scrollbar-gutter: stable; }
+@media (max-width: 1100px) {
+  .console-view[data-run="empty"] .console-grid { grid-template-rows: auto; }
+  .console-view[data-run="empty"] .console-chat { grid-row: 1; height: var(--console-row-height); }
+  .console-view[data-run="empty"] .console-prompts { grid-row: 2; }
+  .console-view[data-run="empty"] :is(.console-trace, .console-tokens) { height: auto !important; }
+  .console-view[data-run="empty"] :is(.console-trace, .console-tokens) > .console-label { border-bottom: 0; }
+  .console-view[data-run="empty"] :is(.console-trace, .console-tokens) :is(.console-panel-body, .console-height-resize) { display: none; }
+  .console-view[data-run="empty"] [data-flow="console"] .starters { justify-content: center; }
+}
+@media (max-width: 600px) {
+  .console-view[data-run="empty"] .console-journey { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+/* The picker participates in the available chat height; no rule here constrains the dock overflow. */
+.console-view[data-run="empty"] [data-flow="console"] .agentcol__body { overflow-y: auto; }

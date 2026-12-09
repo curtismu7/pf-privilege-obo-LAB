@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import ConsoleViews from "./agent-run/ConsoleViews.jsx";
 import RealTokensView, { MockWhatChanged } from "./RealTokensView.jsx";
+import "./ConsoleLayout.css";
 
 // Wrap the pinned Console rather than editing its Active Tokens implementation.
 // Real substitutes the server's claims projection; Mock keeps the kit's Tokens
@@ -11,6 +12,16 @@ export default function RealTokenSurface(props) {
   const [target, setTarget] = useState(null);
   const real = props.run?.mode === "real";
   const active = Boolean(props.run?.hops?.length);
+  useEffect(() => {
+    const mark = () => {
+      const main = root.current?.querySelector(".console-view");
+      if (main) main.dataset.run = active ? "active" : "empty";
+    };
+    mark();
+    const observer = new MutationObserver(mark);
+    observer.observe(root.current, { subtree: true, childList: true });
+    return () => observer.disconnect();
+  }, [active]);
   useEffect(() => {
     if (!active) { setTarget(null); return; }
     const find = () => {
@@ -38,6 +49,7 @@ export default function RealTokenSurface(props) {
     pinned.hidden = true;
     return () => { pinned.hidden = false; };
   }, [active, real, props.run?.runKey, target]);
+  // Lab-owned empty-state sizing leaves all pinned kit files and active dimensions unchanged.
   // Also attribute-hide on collapse: jsdom does not apply the stylesheet's matching collapsed rule.
   return <div ref={root} style={{ display: "contents" }}>
     <ConsoleViews {...props} />

@@ -4,6 +4,7 @@ import React from "react";
 import App from "../web/src/App.jsx";
 import { buildRealEvidence } from "../server/src/evidenceHops.js";
 import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal();
   return { ...actual, readFileSync: (path, encoding) => String(path).endsWith("hop-catalog.json") ? "[]" : actual.readFileSync(path, encoding) };
@@ -33,6 +34,36 @@ describe("the pinned Console first standard", () => {
     expect(screen.getByLabelText("Preset prompts")).toBeTruthy();
     expect(screen.queryByLabelText("Lab page")).toBeNull();
     expect(screen.getByRole("combobox", { name: "All prompts" })).toBeTruthy();
+  });
+
+  it("keeps the empty chat compact and visible, then returns run panels to normal dimensions", async () => {
+    const calls = api();
+    render(<App />);
+    await waitFor(() => expect(screen.getByTestId("console-view")).toHaveAttribute("data-run", "empty"));
+    const layout = readFileSync(resolve(import.meta.dirname, "../web/src/ConsoleLayout.css"), "utf8");
+    expect(layout).toContain('[data-run="empty"]');
+    expect(layout).toMatch(/--console-row-height:\s*clamp\(170px, 24dvh, 240px\)/);
+    expect(screen.getByTestId("tokens-empty")).toBeTruthy();
+    expect(screen.getByTestId("composer-input")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Send", exact: true })).toBeVisible();
+    fireEvent.click(screen.getByTestId("console-prompt-mock-happy-read"));
+    await waitFor(() => expect(screen.getByTestId("console-view")).toHaveAttribute("data-run", "active"));
+    fireEvent.click(screen.getAllByTestId("reset").at(-1));
+    await waitFor(() => expect(screen.getByTestId("console-view")).toHaveAttribute("data-run", "empty"));
+    expect(calls.some((call) => call.path === "/api/reset")).toBe(true);
+    expect(screen.getByTestId("composer-input")).toBeVisible();
+  });
+
+  it("compacts the empty Console when it mounts after starting in Details", async () => {
+    sessionStorage.setItem("agentRun.console:pf-privilege-obo", JSON.stringify("details"));
+    api();
+    render(<App />);
+    await screen.findByTestId("evidence-column");
+    expect(screen.queryByTestId("console-view")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Console view" }));
+    await waitFor(() => expect(screen.getByTestId("console-view")).toHaveAttribute("data-run", "empty"));
+    expect(screen.getByTestId("composer-input")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Send", exact: true })).toBeVisible();
   });
 
   it("preserves one run, conversation, selected hop and reveal across Console and Details without a replay", async () => {
@@ -176,6 +207,17 @@ describe("the pinned Console first standard", () => {
     expect(screen.getByTestId("tokens-view")).toHaveTextContent("New token (backend claims only)");
     expect(screen.getByTestId("what-changed")).toHaveTextContent("subject-user");
     expect(screen.getByTestId("what-changed")).toHaveTextContent("Added");
+    // Actor is narrow and empty in the two-token gateway flow; the Actor column
+    // persists instead of hiding Status off-screen. Responsive styles wrap/stack
+    // every cell, rather than adding a clipped five-column minimum width.
+    const styles = readFileSync(resolve(import.meta.dirname, "../web/src/RealTokensView.css"), "utf8");
+    expect(styles).toMatch(/table-layout:\s*fixed/);
+    expect(styles).not.toMatch(/overflow-x:\s*auto|min-width:\s*34rem/);
+    expect(styles).toMatch(/@container \(max-width: 31rem\)/);
+    for (const [label, value] of [["Subject token", "subject-user"], ["Actor token", "agent-client"], ["New token", "gateway-person"], ["Status", "Changed"]]) {
+      expect(screen.getByTestId("what-changed").querySelector(`[data-label="${label}"]`)).toHaveTextContent(value);
+    }
+    expect(document.querySelector(".console-tokens .console-grid")).toBeNull();
     expect(screen.queryByRole("button", { name: "Expand subject token (the user's)" })).toBeNull();
     const tokenRegion = document.querySelector(".console-tokens");
     fireEvent.click(screen.getByRole("button", { name: "Collapse Active Tokens" }));

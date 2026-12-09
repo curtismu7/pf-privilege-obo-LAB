@@ -12,10 +12,10 @@ export function WhatChanged({ hop, simulated = false, testId = "what-changed" })
     <h3>{simulated ? "What changed (simulated)" : "What changed"}</h3>
     {!diff ? <p data-testid="comparison-unavailable">Claim comparison unavailable.</p> : <>
       <p>Claim values on the way in and in the New token. The sent token strings are not shown.</p>
-      <div className="what-changed__scroll" tabIndex={0} role="region" aria-label={`${simulated ? "Simulated token comparison" : "Token comparison"}; scroll horizontally for all columns`}><table>
+      <div className="what-changed__scroll"><table>
         <thead><tr><th>Claim</th><th>Subject token</th>{diff.rows.some((row) => row.incoming.actor !== undefined) && <th>Actor token</th>}<th>New token</th><th>Status</th></tr></thead>
         <tbody>{diff.rows.map((row) => <tr key={row.name} data-status={row.status}>
-          <th scope="row"><code>{row.name}</code></th><td>{text(row.incoming.subject)}</td>{diff.rows.some((r) => r.incoming.actor !== undefined) && <td>{text(row.incoming.actor)}</td>}<td>{text(row.outgoing)}</td><td><strong>{row.status}</strong></td>
+          <th scope="row"><code>{row.name}</code></th><td data-label="Subject token">{text(row.incoming.subject)}</td>{diff.rows.some((r) => r.incoming.actor !== undefined) && <td data-label="Actor token">{text(row.incoming.actor)}</td>}<td data-label="New token">{text(row.outgoing)}</td><td data-label="Status"><strong>{row.status}</strong></td>
         </tr>)}</tbody>
       </table></div>
       <p>Left out: {diff.omitted.join(", ")}. The lab cannot see those claims on the New token. "Not reported" means the backend did not report a claim; it does not mean Removed.</p>
