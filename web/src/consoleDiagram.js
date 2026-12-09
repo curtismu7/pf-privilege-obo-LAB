@@ -15,7 +15,9 @@ export function consoleGraph(hops, width = 1200) {
     const row = stage === undefined ? 2 : ["privilege", "gateway", "mcp"].includes(id) ? 1 : 0;
     // Width is container geometry only, never a claim about an actor or a hop.
     const step = Math.max(360, (width - 270) / 2);
-    return [id, { x: column * step, y: row * 185 }];
+    // The kit initially mounts at 240px: 120 + its 56px actor fits both rows
+    // before its route-fitting effect settles (185px left the second row outside).
+    return [id, { x: column * step, y: row * 120 }];
   };
   return {
     nodes: cast.map((id, index) => {

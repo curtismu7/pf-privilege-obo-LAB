@@ -181,9 +181,12 @@ describe("the pinned Console first standard", () => {
   it("spreads the actual OBO actors across the Console canvas without changing evidence", () => {
     const hops = [hop, { ...hop, n: 2, from: "bff", to: "privilege" }, { ...hop, n: 3, from: "bff", to: "privilege" }, { ...hop, n: 4, from: "privilege", to: "mcp" }];
     const graph = consoleGraph(hops);
+    // The pinned diagram remounts for incoming dimensions before its supplied
+    // graph settles: its default 240px canvas must contain 190 x 56 actors.
+    expect(Math.max(...graph.nodes.filter((node) => node.y != null).map((node) => node.y)) + 56).toBeLessThanOrEqual(240);
     expect(graph.nodes.map(({ id, x, y }) => ({ id, x, y }))).toEqual([
       { id: "bff", x: 0, y: 0 }, { id: "idp", x: 465, y: 0 },
-      { id: "privilege", x: 465, y: 185 }, { id: "mcp", x: 930, y: 185 },
+      { id: "privilege", x: 465, y: 120 }, { id: "mcp", x: 930, y: 120 },
     ]);
     const wide = consoleGraph([hop], 1510);
     expect(wide.nodes.map(({ id, x, y }) => [id, x, y])).toEqual([["bff", 0, 0], ["idp", 620, 0]]);
@@ -197,6 +200,12 @@ describe("the pinned Console first standard", () => {
     const phone = consoleGraph(hops, 305);
     expect(phone.nodes.every((node) => node.x === undefined && node.y === undefined)).toBe(true);
     expect(phone.edges).toEqual(graph.edges);
+  });
+
+  it("retains empty/Reset sizing around the lab-owned diagram adapter", () => {
+    const surface = readFileSync(resolve(import.meta.dirname, "../web/src/RealTokenSurface.jsx"), "utf8");
+    expect(surface).toMatch(/import ConsoleViews from "\.\/AgentConsoleViews\.jsx"/);
+    expect(surface).not.toMatch(/import ConsoleViews from "\.\/agent-run\/ConsoleViews\.jsx"/);
   });
 
   it("confines the lab Console adapter to imports and the topology layout key", () => {
