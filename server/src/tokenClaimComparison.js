@@ -13,6 +13,7 @@ const CLAIMS = [
 ];
 const NOT_PRESENT = "not present in the token the lab sent";
 const NOT_REPORTED = "not reported by the backend";
+const decodedClaims = (value) => value && typeof value === "object" && !Array.isArray(value) ? value : null;
 const project = (value) => typeof value === "string" || typeof value === "number" || typeof value === "boolean"
   ? value
   : Array.isArray(value) ? value.slice(0, 20).filter((item) => typeof item === "string")
@@ -29,7 +30,13 @@ export const backendClaims = (value = {}) => {
 
 export function diffTokenClaims({ subject, actor, backend, shape } = {}) {
   if (shape === "agent") return null;
-  const incoming = { subject: backendClaims(subject), actor: actor ? backendClaims(actor) : null };
+  // There is no public decode fallback: an opaque or malformed original means
+  // the comparison is unavailable. An empty object is a valid decoded token
+  // with no claims; null is not evidence that every claim is absent.
+  const originalSubject = decodedClaims(subject);
+  const originalActor = decodedClaims(actor);
+  if (!originalSubject || (shape === "actor" && !originalActor)) return null;
+  const incoming = { subject: backendClaims(originalSubject), actor: originalActor ? backendClaims(originalActor) : null };
   const outgoing = backendClaims(backend);
   const rows = CLAIMS.map(([name]) => {
     // In the two-token shape, only sub and client_id come from the actor token;

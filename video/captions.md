@@ -246,7 +246,7 @@ The run signs in, exchanges and calls the door. It also tries the same call with
 The person signs in
 
 ## Text
-The ID token's subject is the person. It is valid for a few minutes only.
+PingFederate issued the person's ID token. Its value and decoded claims stay server-side and are not recorded.
 
 ---
 
@@ -263,10 +263,10 @@ These are the parameters as sent: the grant type, the subject token, where it wi
 # Step: p1_token
 
 ## Title
-sub is the person. act names the agent.
+The issued token is not shown.
 
 ## Text
-The subject stays the person and act.sub is the agent. PingFederate writes act from its own mapping. The audience is the door.
+The exchange issued a subject access token. Its value and decoded claims stay server-side; the downstream request records only Bearer [hidden].
 
 ---
 

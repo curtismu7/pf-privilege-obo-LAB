@@ -212,6 +212,12 @@ describe("buildSteps", () => {
     expect(by.p1_signin.target()).toBeNull();   // frame 1 is not on the page: the step is skipped
   });
 
+  test("the Real run prompt names the page's own Run live button", () => {
+    const step = buildSteps({ captions, host: createHost({}) }).find((s) => s.key === 'p1_run');
+    expect(step.target).toBe('[data-testid=real-obo-run]');
+    expect(step.trigger).toBe('load');
+  });
+
   test("a pop-out step: the frame is its target while closed, the open dialog's section once open, and after() closes the dialog", async () => {
     document.body.innerHTML = '<div data-testid="frame-2">Frame 2</div>';
     const h = createHost({ settleMs: 0 });
@@ -224,25 +230,44 @@ describe("buildSteps", () => {
     h.dispose();
   });
 
-  test("the live fact lines are read from the open pop-out, and are empty rather than invented when it is closed", () => {
-    document.body.innerHTML = `<div data-testid="frame-dialog" style="position:absolute"><section><h3>Sent</h3>
-      <table class="real-params"><tbody>
-        <tr><th scope="row">grant_type</th><td>urn:ietf:params:oauth:grant-type:token-exchange</td></tr>
-        <tr><th scope="row">audience</th><td>the door</td></tr>
-        <tr><th scope="row">scope</th><td>mcp</td></tr>
-      </tbody></table></section></div>`;
+  test("the live fact lines are read from the real shared Form pane, and are empty rather than invented when it is closed", async () => {
+    const { default: RealObo } = await import("../web/src/RealObo.jsx");
+    const { render, screen, fireEvent, waitFor } = await import("@testing-library/react");
+    const { setJsonView } = await import("../web/src/components/JsonPane.jsx");
+    const previousFetch = global.fetch;
+    vi.stubGlobal("fetch", vi.fn());
+    const run = { shape: "agent", ok: true, ms: 1, frames: [
+      { n: 2, id: "exchange", title: "Exchange", state: "ok", summary: "Issued; value and decoded claims stay server-side.", request: { method: "POST", url: "pf.example/token", params: [{ name: "audience", value: "https://door.example/mcp" }, { name: "scope", value: "mcp whoami:read" }, { name: "subject_token", value: "[hidden]" }] } },
+    ] };
     const h = createHost({ settleMs: 0 });
-    const by = Object.fromEntries(buildSteps({ captions, host: h }).map((s) => [s.key, s]));
-    expect(by.p1_exchange.lines()).toEqual(["sent: audience", "scope: mcp"]);
-    document.body.innerHTML = "";
-    expect(by.p1_exchange.lines()).toEqual([]);   // nothing on the page: no line is invented
-    h.dispose();
+    setJsonView("form");
+    try {
+      global.fetch.mockImplementation((path) => Promise.resolve({ status: 200, ok: true, json: () => Promise.resolve(path === "/api/real/obo/run" ? run : { configured: true, shapes: { agent: true, gateway: false, actor: false }, user: "person", doors: {} }) }));
+      render(<RealObo />);
+      fireEvent.click(await screen.findByTestId("real-obo-run"));
+      fireEvent.click(await screen.findByTestId("frame-2"));
+      await screen.findByTestId("frame-params");
+      const by = Object.fromEntries(buildSteps({ captions, host: h }).map((s) => [s.key, s]));
+      expect(by.p1_exchange.lines()).toEqual(["sent: audience", "scope: mcp whoami:read"]);
+      fireEvent.click(screen.getByTestId("frame-dialog").querySelector("button.fd-close-btn"));
+      await waitFor(() => expect(screen.queryByTestId("frame-dialog")).toBeNull());
+      expect(by.p1_exchange.lines()).toEqual([]);   // nothing on the page: no line is invented
+    } finally {
+      h.dispose();
+      setJsonView("raw");
+      vi.unstubAllGlobals();
+      global.fetch = previousFetch;
+    }
+  });
+
+  test("Real Story never seeks a removed original-token decode", () => {
+    expect(STEPS.some((step) => step.popout?.section === "Decoded")).toBe(false);
   });
 
   test("resource is named when the exchange sent resource (part 2's shape), audience when it sent audience", () => {
     const mk = (params) => {
-      document.body.innerHTML = `<div data-testid="frame-dialog" style="position:absolute"><section><h3>Sent</h3><table class="real-params"><tbody>
-        ${params.map(([k, v]) => `<tr><th scope="row">${k}</th><td>${v}</td></tr>`).join("")}</tbody></table></section></div>`;
+      document.body.innerHTML = `<div data-testid="frame-dialog" style="position:absolute"><section><h3>Sent</h3><div data-testid="frame-params"><ol class="jform__list">
+        ${params.map(([k, v]) => `<li><dl class="jform"><div class="jform__row"><dt class="jform__k">name</dt><dd class="jform__d">${k}</dd></div><div class="jform__row"><dt class="jform__k">value</dt><dd class="jform__d">${v}</dd></div></dl></li>`).join("")}</ol></div></section></div>`;
       const h = createHost({ settleMs: 0 });
       const by = Object.fromEntries(buildSteps({ captions, host: h }).map((s) => [s.key, s]));
       const lines = by.p2_exchange.lines();

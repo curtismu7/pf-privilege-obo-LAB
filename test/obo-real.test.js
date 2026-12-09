@@ -404,6 +404,12 @@ test("What changed compares only named claim values and never guesses missing ba
   const changedAct = diffTokenClaims({ subject: { act: { sub: "old-actor" } }, backend: { act: { sub: "new-actor" } }, shape: "gateway" }).rows.find((row) => row.name === "act");
   assert.equal(changedAct.status, "Changed");
   assert.equal(diffTokenClaims({ shape: "agent" }), null);
+  assert.equal(diffTokenClaims({ subject: null, backend, shape: "gateway" }), null, "an undecodable original is unknown, not a token without claims");
+  assert.equal(diffTokenClaims({ subject: original, actor: null, backend, shape: "actor" }), null, "an undecodable actor cannot support a two-token comparison");
+  for (const invalid of [undefined, [], "opaque", 0, false]) {
+    assert.equal(diffTokenClaims({ subject: invalid, backend, shape: "gateway" }), null, "only a decoded JSON object can be a compared original");
+    assert.equal(diffTokenClaims({ subject: original, actor: invalid, backend, shape: "actor" }), null, "only a decoded JSON object can be a compared actor");
+  }
   assert.doesNotMatch(JSON.stringify({ original, backend, diff }), /eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/);
   assert.equal(JSON.stringify(diff).includes("never-publish"), false);
   assert.match(JSON.stringify(diff), /not reported by the backend|Unchanged/);
@@ -476,6 +482,24 @@ test("all three Real HTTP responses hide every original token and decoded token 
   });
 });
 
+test("malformed compared JWTs withhold the comparison while retaining backend claims", async () => {
+  const malformed = [`${b64({ alg: "none" })}.${b64({ sub: "stub-user" })}`, `not-json.${b64({ sub: "stub-user" })}.sig`, `${b64({ alg: "none" })}.${b64({ sub: "stub-user" })}.sig.extra`, `${b64([])}.${b64({ sub: "stub-user" })}.sig`];
+  for (const which of ["access", "actor"]) {
+    for (const value of malformed) {
+      if (which === "access") knob.exchangedToken = value;
+      else knob.actorOpaqueToken = value;
+      const run = await runReal(cfg(), { shape: "actor" });
+      assert.equal(run.frames.find((frame) => frame.id === "whoami").state, "ok");
+      assert.equal(run.tokenClaimComparison, undefined, `${which}: invalid compact token cannot support a comparison`);
+      const card = buildRealEvidence(run).find((hop) => hop.tokenView?.role === "New token");
+      assert.equal(card.response.body.claims.sub, "stub-user");
+      assert.equal(card.response.body.tokenClaimComparison, undefined);
+      for (const projected of [run, card]) assert.equal(JSON.stringify(projected).includes(value), false);
+      resetKnobs();
+    }
+  }
+});
+
 test("opaque original subject, access and actor values never reach any Real public projection", async () => {
   knob.opaqueSubject = "synthetic-original-subject-value";
   const run = await runReal(cfg(), { shape: "actor", refusal: true });
@@ -484,6 +508,29 @@ test("opaque original subject, access and actor values never reach any Real publ
   const record = await buildRunRecord({ run: { ...run, events: observeRealRun({ run }) }, readers: [] });
   for (const projected of [run, hops, runToJson({ hops }), record]) assert.equal(JSON.stringify(projected).includes(knob.opaqueSubject), false);
   assert.equal(run.frames.some((frame) => frame.token), false);
+});
+
+test("an opaque compared access or actor original makes the comparison unavailable without hiding backend claims", async () => {
+  const { runToJson } = await import("../web/src/agent-run/runFile.js");
+  for (const [which, value] of [["access", "synthetic-original-access-value"], ["actor", "synthetic-original-actor-value"]]) {
+    if (which === "access") knob.exchangedToken = value;
+    if (which === "actor") knob.actorOpaqueToken = value;
+    const run = await runReal(cfg(), { shape: "actor", refusal: true });
+    assert.equal(run.frames.find((frame) => frame.id === "whoami").state, "ok");
+    assert.equal(run.tokenClaimComparison, undefined, `${which}: unknown original claims cannot imply Added`);
+    const hops = buildRealEvidence(run);
+    const card = hops.find((hop) => hop.tokenView?.role === "New token");
+    assert.equal(card.response.body.claims.sub, "stub-user");
+    assert.equal(card.response.body.tokenClaimComparison, undefined, `${which}: Evidence also withholds the comparison`);
+    const saved = runToJson({ hops });
+    const record = await buildRunRecord({ run: { ...run, events: observeRealRun({ run }) }, readers: [] });
+    for (const projected of [run, hops, saved, record]) {
+      assert.equal(JSON.stringify(projected).includes(value), false);
+      assert.equal(JSON.stringify(projected).includes("tokenClaimComparison"), false);
+    }
+    assert.equal(run.frames.some((frame) => frame.token), false);
+    resetKnobs();
+  }
 });
 
 test("the Real API accepts the actor shape and returns the complete stubbed two-token run", async () => {

@@ -121,6 +121,22 @@ function dlgSection(doc, heading) {
 }
 const firstDetailParagraph = (doc) => doc.querySelector(`${DLG} [data-testid=frame-detail] > p`) || null;
 
+// The shared Form pane renders split values (notably scope) as chips. Keep the
+// same reader for live Story and the recorder: textContent alone loses the space.
+export function readExchangeFacts(doc) {
+  const dlg = doc.querySelector('[data-testid=frame-dialog]');
+  if (!dlg) return [];
+  const params = [...dlg.querySelectorAll('[data-testid="frame-params"] ol.jform__list > li')].map((item) => Object.fromEntries([...item.querySelectorAll('.jform__row')].map((row) => {
+    const value = row.querySelector('dd');
+    const chips = value && value.querySelector(':scope > ul.jform__chips');
+    const text = chips ? [...chips.children].map((chip) => chip.textContent.trim()).join(' ') : value && value.textContent.trim();
+    return [row.querySelector('dt')?.textContent.trim(), text];
+  })));
+  const sent = params.some((p) => p.name === 'audience') ? 'audience' : params.some((p) => p.name === 'resource') ? 'resource' : null;
+  const scope = params.find((p) => p.name === 'scope')?.value;
+  return [(sent ? `sent: ${sent}` : null), (scope ? `scope: ${scope}` : null)].filter(Boolean);
+}
+
 // ---- the frame pop-outs: open a frame's detail, and close it again
 function popoutHooks(doc, po, host) {
   const sectionOf = (d) => {
@@ -152,20 +168,9 @@ function popoutHooks(doc, po, host) {
 function linesFor(doc, step) {
   if (step.askLine) return () => [step.askLine];
   switch (step.lines) {
-    case 'exchLines': {
-      // From the open exchange pop-out: which of audience / resource was sent, and the scope. Never a host name or an id.
-      return () => {
-        const dlg = dlgOpen(doc);
-        if (!dlg) return [];
-        const d = {};
-        for (const r of dlg.querySelectorAll('table.real-params tr')) {
-          const th = r.querySelector('th'); const td = r.querySelector('td');
-          if (th && td) d[th.textContent.trim()] = td.textContent.trim();
-        }
-        const sent = 'audience' in d ? 'audience' : 'resource' in d ? 'resource' : null;
-        return [(sent ? `sent: ${sent}` : null), (d.scope ? `scope: ${d.scope}` : null)].filter(Boolean);
-      };
-    }
+    case 'exchLines':
+      // From the open exchange pop-out, including space-separated Form chips.
+      return () => readExchangeFacts(doc);
     default: return undefined;
   }
 }

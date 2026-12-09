@@ -280,10 +280,12 @@ function challengeOf(headers) {
 
 const originalClaims = (raw) => {
   try {
-    const [header, payload, signature] = String(raw).split(".");
-    const claims = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
-    // Three compact parts alone are not proof: both original JSON objects must decode.
-    return header && signature !== undefined && claims && typeof claims === "object" && !Array.isArray(claims) ? claims : null;
+    const parts = String(raw).split(".");
+    if (parts.length !== 3) return null;
+    const header = JSON.parse(Buffer.from(parts[0], "base64url").toString("utf8"));
+    const claims = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8"));
+    // Both compact JSON parts are independently validated before any comparison.
+    return header && typeof header === "object" && !Array.isArray(header) && claims && typeof claims === "object" && !Array.isArray(claims) ? claims : null;
   } catch { return null; }
 };
 

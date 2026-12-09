@@ -68,7 +68,7 @@ export function buildMockEvidence(run, { validate = false } = {}) {
     for (const hop of run.hops || []) {
       const common = { request, response };
       if (hop.stage === "actor-grant") raw.push({ ...common, kind: "actor-token", from: "bff", to: "idp", verdict: hop.ok ? "ok" : "deny", label: hop.reason, response: { status: hop.ok ? 200 : response.status, body: { actorToken: run.actorToken || { note: "No actor token is sent" }, control: Boolean(hop.control), issuance: true } } });
-      else if (hop.stage === "actor-exchange") raw.push({ ...common, kind: "token-exchange", from: "gateway", to: "idp", verdict: hop.ok ? "ok" : "deny", label: hop.reason, response: hop.ok && run.backend ? { ...response, body: { ...(typeof response.body === "object" && !Array.isArray(response.body) ? response.body : {}), tokenClaimComparison: diffTokenClaims({ subject: run.token?.claims, actor: run.actorToken?.claims, backend: run.backend, shape: "actor" }), simulated: true } } : response });
+      else if (hop.stage === "actor-exchange") raw.push({ ...common, kind: "token-exchange", from: "gateway", to: "idp", verdict: hop.ok ? "ok" : "deny", label: hop.reason, response: hop.ok && run.backend ? { ...response, body: { ...(typeof response.body === "object" && !Array.isArray(response.body) ? response.body : {}), tokenClaimComparison: diffTokenClaims({ subject: run.token?.claims, actor: run.actorToken?.claims, backend: run.backend, shape: run.actorToken ? "actor" : "gateway" }), simulated: true } } : response });
       else if (hop.stage === "backend") raw.push({ ...common, kind: "tool-call", from: "gateway", to: "mcp", verdict: hop.ok ? "ok" : "deny", label: hop.reason, response: { ...response, body: run.backend || response.body } });
     }
   } else {
@@ -175,7 +175,7 @@ export function buildRealEvidence(run, { validate = false } = {}) {
     });
     if (run.shape !== "agent" && frame.id === "whoami" && frame.state === "ok" && frame.backend) {
       // Only backend-reported claims, never a newly decoded token or a lab-held value.
-      const claims = Object.fromEntries(Object.entries({ sub: frame.backend.subject, act: frame.backend.actor, aud: frame.backend.audience, scope: frame.backend.scope, iss: frame.backend.issuer || run.issuer, client_id: frame.backend.clientId }).filter(([, value]) => value != null));
+      const claims = Object.fromEntries(Object.entries({ sub: frame.backend.subject, act: frame.backend.actor, aud: frame.backend.audience, scope: frame.backend.scope, iss: frame.backend.issuer, client_id: frame.backend.clientId }).filter(([, value]) => value != null));
       const inferred = { status: 200, inferred: true };
       raw.push({ kind: "token-exchange", from: "privilege", to: "idp", verdict: "ok", basis: "inferred; the observed whoami response implies the gateway exchange", note: "INFERRED, not observed: the gateway exchanged the original subject token at PingFederate. The lab has no gateway exchange request, reply or original-token decode.", title: "Gateway → PingFederate: inferred exchange", request: {}, response: inferred });
       const tokenClaimComparison = run.tokenClaimComparison;
