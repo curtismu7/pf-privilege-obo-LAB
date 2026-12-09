@@ -139,6 +139,20 @@ describe("Real Evidence secrecy and inferred backend token", () => {
     await waitFor(() => expect(screen.getByTestId("console-progress-status")).toHaveTextContent("operational failure"));
     expect(screen.getByTestId("now-line")).toHaveTextContent(/Run failed/i);
     expect(screen.getByTestId("now-line")).not.toHaveTextContent(/refused|stopped/i);
+    fireEvent.click(screen.getByRole("button", { name: "Show details" }));
+    await waitFor(() => expect(screen.getByTestId("agent-status")).toHaveTextContent("Failed (operational error)"));
+    expect(screen.getByTestId("agent-status")).not.toHaveTextContent(/Ready|Refused/);
+  });
+
+  it("an operational failure without an HTTP response does not invent a status", async () => {
+    const run = realRun("actor");
+    run.ok = false;
+    run.frames = [{ n: 3, id: "actor-grant", state: "error", title: "Actor issuance failed", summary: "Issuer returned an invalid token", request: { method: "POST", url: "https://pf.example/as/token.oauth2" } }];
+    run.evidenceHops = buildRealEvidence({ shape: "actor", frames: run.frames });
+    setup("actor", run);
+    await screen.findByText(/finished with an error\. The Evidence column shows the operational failure/);
+    expect(screen.getByTestId("turn-answer-text")).not.toHaveTextContent(/HTTP \d+/);
+    await waitFor(() => expect(screen.getByTestId("agent-status")).toHaveTextContent("Failed (operational error)"));
   });
 
   it("a Mock refusal keeps its existing refusal wording", async () => {

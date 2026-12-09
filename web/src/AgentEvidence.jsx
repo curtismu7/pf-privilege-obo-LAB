@@ -19,31 +19,36 @@ const safeJson = async (response) => {
   if (!response.ok) throw new Error(body.message || body.error || `The run could not start (HTTP ${response.status}).`);
   return body;
 };
-// Console's generic progress text classifies an `error` hop as refused. Adapt
-// only that presentation in this lab, including when Console is opened later.
-// The observer runs before the next paint; no run state or Evidence is changed.
+// The pinned Agent and Console classify an operational `error` as Refused or
+// Ready. Adapt only those labels in this lab, including when Details is opened
+// later; no run state or Evidence is changed.
 function useNeutralProgress(enabled) {
   useEffect(() => {
     if (!enabled) return undefined;
-    const root = document.querySelector(".agent-lab-root > div:not([hidden])");
-    if (!root) return undefined;
     const text = "Run finished with an operational failure · not an authorization refusal";
     const fix = () => {
-      const progress = root.querySelector("[data-testid='console-progress-status']");
-      if (!progress || (progress.dataset.state === "error" && progress.textContent === text)) return;
-      progress.dataset.state = "error";
-      progress.textContent = text;
+      document.querySelectorAll(".agent-lab-root [data-testid='console-progress-status']").forEach((progress) => {
+        if (progress.dataset.state === "error" && progress.textContent === text) return;
+        progress.dataset.state = "error";
+        progress.textContent = text;
+      });
+      document.querySelectorAll(".agent-lab-root [data-testid='agent-status']").forEach((chip) => {
+        if (chip.dataset.state === "bad" && chip.textContent === "Failed (operational error)") return;
+        chip.dataset.state = "bad";
+        chip.textContent = "Failed (operational error)";
+      });
     };
     fix();
     const observer = new MutationObserver(fix);
-    observer.observe(root, { childList: true, subtree: true });
+    document.querySelectorAll(".agent-lab-root").forEach((root) => observer.observe(root, { childList: true, subtree: true }));
     return () => observer.disconnect();
   }, [enabled]);
 }
 
 const completedTurn = (turn, body, hops, selected) => {
-  const operationalFailure = selected.kind === "real" && !body.ok && body.frames?.some((frame) => frame.state === "error");
-  const status = operationalFailure ? 500 : body.http;
+  const failedFrame = body.frames?.find((frame) => frame.state === "error");
+  const operationalFailure = selected.kind === "real" && !body.ok && Boolean(failedFrame);
+  const status = operationalFailure ? failedFrame.response?.status : body.http;
   return {
   ...turn,
   working: false,
@@ -221,7 +226,7 @@ export default function AgentEvidence({ catalog = { scenarios: [] }, source = "m
   const agent = (
     <AgentColumn
       agent={{ initials: "PF", name: "On-behalf-of agent", actingFor: "the person in the selected PingFederate flow" }}
-      status={operationalFailure ? null : status}
+      status={operationalFailure ? "refused" : status}
       now={agentNow}
       turns={turns.map((t) => t.working && t.id === current?.id ? { ...t, steps: live.shown, hops: current?.hops || [] } : t)}
       live={live}
