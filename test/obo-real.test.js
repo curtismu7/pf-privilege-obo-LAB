@@ -729,9 +729,11 @@ test("a nested backend object key reflecting a credential is withheld before any
 
 test("an embedded original JWT is withheld before backend claims and observability can expose it", async () => {
   const { runToJson } = await import("../web/src/agent-run/runFile.js");
-  await runReal(cfg(), { shape: "gateway" });
   // Keep the original inside this in-process fixture; it is never response data.
-  const original = [...minted][0];
+  // Supply it explicitly: selecting the first minted value made this test depend
+  // on whether the subject and exchange JWTs happened to serialize identically.
+  const original = jwt({ iss: base, sub: "stub-user", aud: "signin-client" });
+  knob.opaqueSubject = original;
   const subject = `prefix-${original}`;
   assert.match(subject, /^prefix-[^.]+\.[^.]+\.[^.]+$/);
   knob.backendPayload = { subject, audience: "backend-aud", actor: { sub: "agent-client" } };
