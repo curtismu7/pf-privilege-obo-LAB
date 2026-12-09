@@ -6,11 +6,12 @@ import EvidenceColumn from "./agent-run/EvidenceColumn.jsx";
 import useRevealedHops from "./agent-run/useRevealedHops.js";
 import useChatResume from "./agent-run/useChatResume.js";
 import { nowOf } from "./agent-run/nowLine.js";
-import ConsoleViews from "./agent-run/ConsoleViews.jsx";
+import ConsoleViews from "./AgentConsoleViews.jsx";
 import ShellBar from "./top-menu/ShellBar.jsx";
 import Json from "./components/JsonPane.jsx";
 import { governanceOf } from "./agent-run/governance.js";
 import { matchPrompt, promptsFor } from "./promptRouter.js";
+import { consoleGraph } from "./consoleDiagram.js";
 
 
 const LAB = "pf-privilege-obo";
@@ -103,6 +104,14 @@ export default function AgentEvidence({ catalog = { scenarios: [] }, source = "m
   const [selected, setSelected] = useState(null);
   const [generation, setGeneration] = useState(0);
   const [draft, setDraft] = useState("");
+  const [consoleWidth, setConsoleWidth] = useState(1200);
+  useEffect(() => {
+    const canvas = document.querySelector(".agent-lab-root [data-testid='console-diagram-canvas']");
+    if (!canvas) return undefined;
+    const observer = new ResizeObserver(([entry]) => setConsoleWidth(entry.contentRect.width));
+    observer.observe(canvas);
+    return () => observer.disconnect();
+  }, []);
   // The same logical run goes from a pending zero-hop state to its completed
   // evidence. Key that transition so the shared hook reveals the finished hops;
   // EvidenceColumn keeps current.id for its diagram-position persistence.
@@ -305,7 +314,9 @@ export default function AgentEvidence({ catalog = { scenarios: [] }, source = "m
   const ask = (text) => { say(text); setDraft(""); };
   const consolePrompts = prompts.map((prompt) => ({ id: prompt.id, text: prompt.text }));
   return <div className="agent-lab-root"><div hidden={hidden}><ConsoleViews
+    topologyLayoutKey={current?.hops.length ? `diagram-${consoleWidth <= 900 ? "compact" : `wide-${consoleWidth}`}` : "agent-console"}
     labId={LAB}
+    graph={current?.hops.length ? consoleGraph(current.hops, consoleWidth) : undefined}
     prompts={consolePrompts}
     usedPrompts={turns.map((turn) => turn.you)}
     busy={working}

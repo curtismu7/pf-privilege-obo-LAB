@@ -2,8 +2,11 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { render, screen, fireEvent, waitFor, cleanup, within } from "@testing-library/react";
 import React from "react";
 import App from "../web/src/App.jsx";
+import { consoleGraph } from "../web/src/consoleDiagram.js";
 import { buildRealEvidence } from "../server/src/evidenceHops.js";
 import { readFileSync } from "node:fs";
+// Relative repository paths also work in the kit runner's temporary checkout.
+import { resolve } from "node:path";
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal();
   return { ...actual, readFileSync: (path, encoding) => String(path).endsWith("hop-catalog.json") ? "[]" : actual.readFileSync(path, encoding) };
@@ -143,6 +146,40 @@ describe("the pinned Console first standard", () => {
     }
     await waitFor(() => expect(screen.getByTestId("story-bar")).toHaveAttribute("data-step-key", "sample_walk_intro"));
     expect(await screen.findByTestId("console-view")).toBeTruthy();
+  });
+
+  it("spreads the actual OBO actors across the Console canvas without changing evidence", () => {
+    const hops = [hop, { ...hop, n: 2, from: "bff", to: "privilege" }, { ...hop, n: 3, from: "bff", to: "privilege" }, { ...hop, n: 4, from: "privilege", to: "mcp" }];
+    const graph = consoleGraph(hops);
+    expect(graph.nodes.map(({ id, x, y }) => ({ id, x, y }))).toEqual([
+      { id: "bff", x: 0, y: 0 }, { id: "idp", x: 465, y: 0 },
+      { id: "privilege", x: 465, y: 185 }, { id: "mcp", x: 930, y: 185 },
+    ]);
+    const wide = consoleGraph([hop], 1510);
+    expect(wide.nodes.map(({ id, x, y }) => [id, x, y])).toEqual([["bff", 0, 0], ["idp", 620, 0]]);
+    const doorway = consoleGraph([{ ...hop, from: "custom", to: "door" }], 1510);
+    expect(new Set(doorway.nodes.map(({ x, y }) => `${x}:${y}`)).size).toBe(2);
+    const mixed = consoleGraph([{ ...hop, from: "bff", to: "custom" }, { ...hop, n: 2, from: "custom", to: "idp" }]);
+    expect(new Set(mixed.nodes.map(({ x, y }) => `${x}:${y}`)).size).toBe(mixed.nodes.length);
+    expect(graph.edges.map((edge) => [edge.source, edge.target, edge.hop.n])).toEqual([
+      ["bff", "idp", 1], ["bff", "privilege", 2], ["bff", "privilege", 3], ["privilege", "mcp", 4],
+    ]);
+    const phone = consoleGraph(hops, 305);
+    expect(phone.nodes.every((node) => node.x === undefined && node.y === undefined)).toBe(true);
+    expect(phone.edges).toEqual(graph.edges);
+  });
+
+  it("confines the lab Console adapter to imports and the topology layout key", () => {
+    const pinned = readFileSync(resolve(process.cwd(), "../web/src/agent-run/ConsoleViews.jsx"), "utf8");
+    const actual = readFileSync(resolve(process.cwd(), "../web/src/AgentConsoleViews.jsx"), "utf8");
+    expect(actual).toContain('runKey={`${run?.runKey}-${topologyLayoutKey || "default"}`}');
+    const restored = actual
+      .replace(/\/\/ Lab integration[\s\S]*?import "\.\/agent-run\/console\.css";/, 'import "./console.css";')
+      .replace(/"\/src\//g, '"../').replace(/"\.\/agent-run\//g, '"./')
+      .replaceAll(", topologyLayoutKey", "")
+      .replace('runKey={`${run?.runKey}-${topologyLayoutKey || "default"}`}', "runKey={run?.runKey}")
+      .replace(" intro={intro} topologyLayoutKey={topologyLayoutKey}", " intro={intro}");
+    expect(restored).toBe(pinned);
   });
 
   it("keeps distinct issued subject and actor tokens raw/decoded across Console and Details", async () => {
