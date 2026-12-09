@@ -59,12 +59,12 @@ describe("Real Evidence secrecy and inferred backend token", () => {
     expect(screen.getByTestId("verdict-banner")).toHaveTextContent("ALLOWED");
     fireEvent.click(screen.getByTestId("evtab-tokens"));
     await waitFor(() => expect(screen.getAllByTestId(/^token-card-/)).toHaveLength(1));
-    expect(screen.getByTestId("token-card-1")).toHaveTextContent("Access token");
-    fireEvent.click(screen.getByTestId("token-card-1"));
-    expect(screen.getByTestId("token-card-1")).toHaveTextContent("step 3 returned as claims");
+    expect(screen.getByTestId("token-card-1")).toHaveTextContent("New token (backend claims only)");
+    expect(screen.getByTestId("token-card-1")).toHaveTextContent("backend-person");
+    expect(screen.getByTestId("real-token-secrecy")).toHaveTextContent("Sent tokens are not shown.");
     expect(screen.queryByText("original-subject")).toBeNull();
-    expect(screen.getByTestId("token-card-1")).toHaveTextContent("no expiry claim");
-    expect(screen.getByTestId("tokens-detail")).toHaveTextContent("decoded header and claims are below");
+    expect(screen.queryByTestId("what-changed")?.textContent || "").not.toMatch(/Removed|No new token from the gateway/);
+    expect(screen.getByTestId("comparison-unavailable")).toHaveTextContent("Claim comparison unavailable");
     fireEvent.click(screen.getByTestId("tokens-claims-raw"));
     expect(screen.getByTestId("tokens-claims-box")).toHaveAttribute("data-view", "raw");
     const saved = runToJson({ turns: [], hops: run.evidenceHops });
@@ -202,6 +202,17 @@ describe("Real Evidence secrecy and inferred backend token", () => {
     frame.remove();
   });
 
+  it("ordinary Mock Pass Agent Token does not add an unavailable replacement comparison", async () => {
+    api();
+    render(<AgentEvidence catalog={{ scenarios }} source="mock" onRan={() => {}} />);
+    fireEvent.change(screen.getByRole("combobox", { name: "All prompts" }), { target: { value: "mock-happy-read" } });
+    await screen.findByText(/finished: allowed/);
+    fireEvent.click(screen.getByTestId("evtab-tokens"));
+    expect(screen.getByText("This scenario makes no gateway replacement-token comparison.")).toBeTruthy();
+    expect(screen.queryByTestId("mock-what-changed")).toBeNull();
+    expect(screen.queryByTestId("comparison-unavailable")).toBeNull();
+  });
+
   it("a Mock refusal keeps its existing refusal wording", async () => {
     api({ id: "mock-denied", scenario: "happy-read", ok: false, http: 500, hops: [], evidenceHops: [{ n: 1, kind: "gateway-check", from: "gateway", to: "privilege", verdict: "deny", title: "Explicit deny", response: { status: 500 } }] });
     render(<AgentEvidence catalog={{ scenarios }} source="mock" onRan={() => {}} />);
@@ -210,7 +221,7 @@ describe("Real Evidence secrecy and inferred backend token", () => {
     await waitFor(() => expect(screen.getByTestId("verdict-announce")).toHaveTextContent("REFUSED"));
   });
 
-  it("two-token runs get one New token plus issued tokens; Agent-side has no replacement; diagrams name inferred hops", async () => {
+  it("two-token runs get one New token and no issued tokens; Agent-side has no replacement; diagrams name inferred hops", async () => {
     for (const shape of ["actor", "agent"]) {
       const run = realRun(shape);
       cleanup(); setup(shape, run);
@@ -220,9 +231,9 @@ describe("Real Evidence secrecy and inferred backend token", () => {
       await waitFor(() => expect(screen.getByTestId("now-line")).toHaveTextContent("steps ran"));
       expect(screen.getByTestId("now-line")).not.toHaveTextContent("including its deliberate CONTROL refusal");
       fireEvent.click(screen.getByTestId("evtab-tokens"));
-      expect(screen.queryAllByTestId(/^token-card-/)).toHaveLength(1);
+      await waitFor(() => expect(screen.queryAllByTestId(/^token-card-/)).toHaveLength(1));
       if (shape === "agent") {
-        expect(screen.getByTestId("token-card-1")).toHaveTextContent("Access token");
+        expect(screen.getByTestId("token-card-1")).toHaveTextContent("No new token from the gateway");
         expect(screen.queryByText(/New token \(backend claims only\)/)).toBeNull();
       }
     }

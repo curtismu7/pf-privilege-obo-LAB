@@ -11,7 +11,7 @@ Download and play in any video player; no sound, captions are on screen.
 
 ## Secrets in the videos
 
-Real hosts never appear: the take masks the screen before anything is drawn, rewriting the PingFederate and gateway hosts to `pingfederate.example` / `gateway.example`, and fails itself if a masked host surfaces again after a caption or slide. The tokens are shown in full beside their decoded claims — that is the family's demo convention (owner, 2026-11-22); they carry only the demo user's claims and are short-lived (ID token 300 s, access token 3600 s). Client secrets and the user's password are never on screen. Both cuts passed the take's own host-leak gate (`result.json ok`, no `host_leaks`) plus OCR over 144 extracted frames and a visual review before being committed.
+Real hosts never appear: the take masks the screen before anything is drawn, rewriting the PingFederate and gateway hosts to `pingfederate.example` / `gateway.example`, and fails itself if a masked host surfaces again after a caption or slide. Client secrets, passwords and original subject/exchanged/actor token values or decodes are never on screen: request and issuance frames retain only masked credential names, while the New-token card uses backend-reported claims and the server-computed comparison. The published November 25 cuts predate this secrecy change; do not treat their original-token displays as a recording instruction.
 
 ## What you need to run the lab yourself
 
@@ -45,8 +45,8 @@ Two segments, joined (the observability slide is built from the log capture take
     video/join.sh out/live-monitor/take-headless-main.mp4 out/live-monitor/take-headless-end.mp4 ~/Development/a2a-video-out/obo-monitor.mp4
 
 Same for `PROFILE=laptop` (`obo-laptop.mp4`). `take.py` saves the lab's run record right after each run (`obs/*-record.json`) and refuses to
-claim success (`result.json`) unless both parts showed the expected frames, `act` named the agent, the backend's actor nested the gateway
-and the agent, the person stayed the subject, and each refusal was a 401 with `resource_metadata`.
+claim success (`result.json`) unless both parts showed the expected frames, original credential values were masked, the backend's actor nested the gateway
+and the agent and the backend reported the person as subject, and each refusal was a 401 with `resource_metadata`.
 
 Needs node (with the repo's `node_modules`), python3 with playwright and pillow, ffmpeg. New recordings are written to `out/` (gitignored); only the published, gated cuts under `video/releases/` are committed. `out/` and `assets/` are gitignored (recordings and
 console screenshots can carry internal hostnames). The sample uses placeholder names only; the live take shows the lab's real ones on screen

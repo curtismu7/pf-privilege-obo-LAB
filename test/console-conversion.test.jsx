@@ -38,6 +38,36 @@ describe("the pinned Console first standard", () => {
     expect(screen.getByRole("combobox", { name: "All prompts" })).toBeTruthy();
   });
 
+  it("keeps the empty chat compact and visible, then returns run panels to normal dimensions", async () => {
+    const calls = api();
+    render(<App />);
+    await waitFor(() => expect(screen.getByTestId("console-view")).toHaveAttribute("data-run", "empty"));
+    const layout = readFileSync(resolve(import.meta.dirname, "../web/src/ConsoleLayout.css"), "utf8");
+    expect(layout).toContain('[data-run="empty"]');
+    expect(layout).toMatch(/--console-row-height:\s*clamp\(170px, 24dvh, 240px\)/);
+    expect(screen.getByTestId("tokens-empty")).toBeTruthy();
+    expect(screen.getByTestId("composer-input")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Send", exact: true })).toBeVisible();
+    fireEvent.click(screen.getByTestId("console-prompt-mock-happy-read"));
+    await waitFor(() => expect(screen.getByTestId("console-view")).toHaveAttribute("data-run", "active"));
+    fireEvent.click(screen.getAllByTestId("reset").at(-1));
+    await waitFor(() => expect(screen.getByTestId("console-view")).toHaveAttribute("data-run", "empty"));
+    expect(calls.some((call) => call.path === "/api/reset")).toBe(true);
+    expect(screen.getByTestId("composer-input")).toBeVisible();
+  });
+
+  it("compacts the empty Console when it mounts after starting in Details", async () => {
+    sessionStorage.setItem("agentRun.console:pf-privilege-obo", JSON.stringify("details"));
+    api();
+    render(<App />);
+    await screen.findByTestId("evidence-column");
+    expect(screen.queryByTestId("console-view")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Console view" }));
+    await waitFor(() => expect(screen.getByTestId("console-view")).toHaveAttribute("data-run", "empty"));
+    expect(screen.getByTestId("composer-input")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Send", exact: true })).toBeVisible();
+  });
+
   it("preserves one run, conversation, selected hop and reveal across Console and Details without a replay", async () => {
     const calls = api();
     render(<App />);
@@ -182,7 +212,7 @@ describe("the pinned Console first standard", () => {
     expect(restored).toBe(pinned);
   });
 
-  it("keeps distinct issued subject and actor tokens raw/decoded across Console and Details", async () => {
+  it("hides issued subject and actor tokens and shows the same server comparison in Console and Details", async () => {
     const b64 = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
     const jwt = (payload) => `${b64({ alg: "none", typ: "JWT" })}.${b64(payload)}.`;
     const subjectId = jwt({ iss: "https://pf.example", sub: "subject-user", aud: "signin-client" });
@@ -195,34 +225,57 @@ describe("the pinned Console first standard", () => {
       { n: 3, id: "actor-grant", state: "ok", summary: "Actor issued", token: token("actor access token", actor) },
       { n: 4, id: "whoami", state: "ok", summary: "Backend answered", request: { params: [{ name: "Authorization", value: `Bearer ${subjectAccess}` }, { name: "X-Actor-Token", value: `Bearer ${actor}` }] }, backend: { subject: "gateway-person", actor: { sub: "gateway-agent" }, audience: "backend", issuer: "https://pf.example", scope: "mcp" } },
     ] };
+    run.tokenClaimComparison = {
+      title: "What changed", omitted: ["exp", "iat", "jti"], rows: [
+        { name: "sub", incoming: { subject: "subject-user", actor: "agent-client" }, outgoing: "gateway-person", status: "Changed" },
+        { name: "aud", incoming: { subject: "gateway", actor: "gateway" }, outgoing: "backend", status: "Changed" },
+        { name: "act", incoming: { subject: "not present in the token the lab sent", actor: "not present in the token the lab sent" }, outgoing: { sub: "gateway-agent" }, status: "Added" },
+      ],
+    };
     run.evidenceHops = buildRealEvidence(run);
     global.fetch = (path) => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(path === "/api/catalog" ? { scenarios } : path === "/api/info" ? { source: "real", realAvailable: true } : path === "/api/real/obo/run" ? run : path.startsWith("/api/run-observability") ? { source: "real", rows: [] } : {}) });
     render(<App />);
     fireEvent.change(await screen.findByRole("combobox", { name: "All prompts" }), { target: { value: "real-actor" } });
-    await screen.findByTestId("console-token-1");
-    expect(screen.getAllByTestId(/^console-token-\d+$/)).toHaveLength(4);
-    fireEvent.click(screen.getByRole("button", { name: "Expand subject token (the user's)" }));
-    expect(within(screen.getByTestId("console-token-1")).getByRole("button", { name: "Encoded", exact: true })).toBeTruthy();
-    expect(within(screen.getByTestId("console-token-1")).getByTestId("console-token-header")).toHaveTextContent("none");
-    expect(within(screen.getByTestId("console-token-1")).getByTestId("console-token-claims")).toHaveTextContent("subject-user");
-    fireEvent.click(screen.getByRole("button", { name: "Expand actor token (the agent's)" }));
-    fireEvent.click(within(screen.getByTestId("console-token-3")).getByRole("button", { name: "Decoded", exact: true }));
-    expect(within(screen.getByTestId("console-token-3")).getByTestId("console-token-claims")).toHaveTextContent("agent-client");
+    await screen.findByTestId("console-view");
+    screen.getByRole("region", { name: "Active Tokens" });
+    await screen.findByTestId("token-card-1");
+    expect(screen.queryAllByTestId(/^token-card-\d+$/)).toHaveLength(1);
+    expect(screen.getByTestId("tokens-view")).toHaveTextContent("New token (backend claims only)");
+    expect(screen.getByTestId("what-changed")).toHaveTextContent("subject-user");
+    expect(screen.getByTestId("what-changed")).toHaveTextContent("Added");
+    // Actor is narrow and empty in the two-token gateway flow; the Actor column
+    // persists instead of hiding Status off-screen. Responsive styles wrap/stack
+    // every cell, rather than adding a clipped five-column minimum width.
+    const styles = readFileSync(resolve(import.meta.dirname, "../web/src/RealTokensView.css"), "utf8");
+    expect(styles).toMatch(/table-layout:\s*fixed/);
+    expect(styles).not.toMatch(/overflow-x:\s*auto|min-width:\s*34rem/);
+    expect(styles).toMatch(/@container \(max-width: 31rem\)/);
+    for (const [label, value] of [["Subject token", "subject-user"], ["Actor token", "agent-client"], ["New token", "gateway-person"], ["Status", "Changed"]]) {
+      expect(screen.getByTestId("what-changed").querySelector(`[data-label="${label}"]`)).toHaveTextContent(value);
+    }
+    expect(document.querySelector(".console-tokens .console-grid")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Expand subject token (the user's)" })).toBeNull();
+    const tokenRegion = document.querySelector(".console-tokens");
+    fireEvent.click(screen.getByRole("button", { name: "Collapse Active Tokens" }));
+    await waitFor(() => expect(within(tokenRegion).getByTestId("token-card-1").closest("[data-real-token-panel]").hidden).toBe(true));
+    fireEvent.click(screen.getByRole("button", { name: "Expand Active Tokens" }));
+    await waitFor(() => expect(within(tokenRegion).getByTestId("token-card-1").closest("[data-real-token-panel]").hidden).toBe(false));
     fireEvent.click(screen.getByRole("button", { name: "Show details" }));
     fireEvent.click(await screen.findByTestId("evtab-tokens"));
-    expect(screen.getAllByTestId(/^token-card-/)).toHaveLength(4);
-    fireEvent.click(screen.getByTestId("token-card-3"));
-    expect(screen.getByTestId("tokens-detail")).toHaveTextContent("Actor token (the agent's)");
-    expect(screen.getByTestId("tokens-claims")).toHaveTextContent("agent-client");
-    expect(screen.getByText("New token (backend claims only)")).toBeTruthy();
+    expect(screen.getAllByTestId(/^token-card-/)).toHaveLength(1);
+    expect(screen.getByTestId("tokens-claims")).toHaveTextContent("gateway-agent");
+    expect(screen.getByRole("heading", { name: "New token (backend claims only)" })).toBeTruthy();
+    expect(screen.getByTestId("what-changed")).toHaveTextContent("subject-user");
     expect(document.body.textContent).not.toContain("not-public");
+    for (const original of [subjectId, subjectAccess, actor]) expect(document.body.textContent).not.toContain(original);
   });
 
-  it("shows an issued opaque subject as raw unreadable evidence, never invented claims", () => {
+  it("never exposes an issued opaque subject or invents claims", () => {
     const opaque = "opaque-issued-subject-not-a-jwt";
     const run = { shape: "agent", frames: [{ n: 1, id: "signin", state: "ok", token: { kind: "ID token", raw: opaque } }] };
     const hops = buildRealEvidence(run);
-    expect(hops[0].response.body).toEqual({ subject_token: opaque });
+    expect(hops[0].response.body).toEqual({ issuance: "Original token value and decode are not shown." });
+    expect(JSON.stringify(hops)).not.toContain(opaque);
     expect(hops[0].response.body.decoded).toBeUndefined();
   });
 });

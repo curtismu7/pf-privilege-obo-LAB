@@ -154,7 +154,7 @@ describe("Real OBO page", () => {
     expect(calls.find((c) => c.path === "/api/real/obo/run").body.refusal).toBe(false);
   });
 
-  it("opening a frame shows the issued token Encoded/Decoded and keeps parameters and spec notes", async () => {
+  it("opening a frame hides an original token while keeping parameters and spec notes", async () => {
     mockFetch();
     render(<RealObo />);
     await waitFor(() => expect(screen.getByTestId("real-obo-run")).toBeTruthy());
@@ -166,11 +166,10 @@ describe("Real OBO page", () => {
     expect(detail.textContent).toMatch(/not sent/);
     expect(detail.textContent).toMatch(/RFC 8693 §4\.1/);
     expect(detail.textContent).not.toMatch(/sha256\/8 ffff0000/);
-    expect(screen.getByTestId("frame-token")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Encoded", exact: true })).toHaveAttribute("aria-pressed", "true");
-    fireEvent.click(screen.getByRole("button", { name: "Decoded", exact: true }));
-    expect(screen.getByRole("button", { name: "Decoded", exact: true })).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByTestId("frame-token-claims").textContent).toContain("demo-person");
+    expect(screen.getByTestId("frame-token-hidden")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Encoded", exact: true })).toBeNull();
+    expect(detail.textContent).not.toContain(RUN.frames[0].token.raw);
+    expect(document.body.textContent).not.toContain(RUN.frames[0].token.raw);
     expect(detail.textContent).not.toMatch(/Hidden before serialization/);
   });
 
@@ -192,7 +191,7 @@ describe("Real OBO page", () => {
     expect(screen.getByRole("button", { name: /Agent-side/ }).disabled).toBe(true);
   });
 
-  it("Two tokens (actor) shows its distinct actor token, keeps header names and hides the made-up control", async () => {
+  it("Two tokens (actor) hides both original values, keeps header names and hides the made-up control", async () => {
     const calls = mockFetch({ run: actorRun() });
     render(<RealObo />);
     await waitFor(() => expect(screen.getByRole("button", { name: "Two tokens (actor)" })).toBeTruthy());
@@ -204,12 +203,10 @@ describe("Real OBO page", () => {
     await waitFor(() => expect(screen.getByTestId("real-obo-frames")).toBeTruthy());
     expect(calls.find((c) => c.path === "/api/real/obo/run").body).toEqual({ shape: "actor", refusal: true });
     fireEvent.click(screen.getByTestId("frame-3"));
-    await screen.findByTestId("frame-token");
-    expect(screen.getByTestId("frame-token").textContent).toContain("actor access token");
-    expect(screen.getByTestId("frame-detail").textContent).toContain(ACTOR);
+    await screen.findByTestId("frame-token-hidden");
+    expect(document.body.textContent).not.toContain(ACTOR);
+    expect(screen.queryByTestId("frame-token-claims")).toBeNull();
     expect(screen.getByTestId("frame-detail").textContent).not.toMatch(/not-a-valid-token/);
-    fireEvent.click(screen.getByRole("button", { name: "Decoded", exact: true }));
-    expect(screen.getByTestId("frame-token-claims").textContent).toContain("agent-client");
     fireEvent.click(screen.getAllByRole("button", { name: "Close" })[0]);
     fireEvent.click(screen.getByTestId("frame-4"));
     await waitFor(() => expect(screen.getByTestId("frame-params").textContent).toContain("X-Actor-Token"));

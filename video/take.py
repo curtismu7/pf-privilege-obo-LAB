@@ -198,7 +198,9 @@ def main():
         page = ctx.pages[0] if ctx.pages else ctx.new_page()
         # (T0 and MARK are set before the browser launches.) The Playwright video starts with the page: MARK["first"] (the first slide) says how much set-up to cut from its head
         page.goto(APP + "/"); page.wait_for_selector("[data-testid=top-menu]")
-        page.select_option("[data-testid=theme-select]", THEME)
+        # TopMenu puts theme in its View popover (the old theme-select is gone).
+        page.locator("[data-testid=view-menu]:visible").click()
+        page.locator(f"[data-testid=view-pop] [data-testid=view-theme-{THEME}]").click()
         if not HEADLESS:
             subprocess.run(["osascript", "-e", 'tell application "System Events" to set frontmost of (first process whose name is "Google Chrome for Testing") to true'], capture_output=True)
         page.bring_to_front(); page.wait_for_timeout(1500 if HEADLESS else 4500)   # a full-screen window needs a moment to settle
@@ -305,10 +307,17 @@ def main():
 
         def exch_lines():
             """From the open exchange pop-out: which of audience / resource was sent, and the scope. Never a host name or an id."""
-            rows = page.evaluate("() => [...document.querySelectorAll('[data-testid=frame-dialog] table.real-params tr')].map((r) => [r.querySelector('th').textContent, r.querySelector('td').textContent])")
-            d = dict(rows)
-            sent = "audience" if "audience" in d else "resource" if "resource" in d else None
-            return [x for x in (f"sent: {sent}" if sent else None, f"scope: {d['scope']}" if d.get("scope") else None) if x]
+            params = page.evaluate("""() => [...document.querySelectorAll('[data-testid=frame-params] ol.jform__list > li')].map((item) =>
+                Object.fromEntries([...item.querySelectorAll('.jform__row')].map((row) => {
+                    const value = row.querySelector('dd');
+                    const chips = value && value.querySelector(':scope > ul.jform__chips');
+                    const text = chips ? [...chips.children].map((chip) => chip.textContent.trim()).join(' ') : value && value.textContent.trim();
+                    return [row.querySelector('dt')?.textContent.trim(), text];
+                })))""")
+            sent = "audience" if any(p.get("name") == "audience" for p in params) else "resource" if any(p.get("name") == "resource" for p in params) else None
+            scope = next((p.get("value") for p in params if p.get("name") == "scope"), None)
+            if not sent or not scope: raise RuntimeError("the exchange's shared Form pane did not expose both request facts")
+            return [f"sent: {sent}", f"scope: {scope}"]
 
         def tag_actor():
             """The actor nesting is written out in the pop-out's summary line (the report's own rows show it collapsed): point there."""
@@ -341,9 +350,23 @@ def main():
             save_record(shape, body)
             return body, got == EXPECT[shape]
 
-        def claims_of(body, n):
-            f = next((x for x in body["frames"] if x["n"] == n), {})
-            return ((f.get("token") or {}).get("claims")) or {}
+        def originals_hidden(body):
+            """Every sent original is masked; there is no decodeable recording input."""
+            public = json.dumps(body)
+            if re.search(r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}", public) or re.search(r"Bearer [A-Za-z0-9._-]{30,}", public):
+                return False
+            if any(f.get("token") for f in body.get("frames", [])): return False
+            exchange = next((f for f in body.get("frames", []) if f.get("id") == "exchange"), {})
+            params = (exchange.get("request") or {}).get("params") or []
+            if not any(p.get("name") == "subject_token" and p.get("value") == "[hidden]" for p in params): return False
+            # Agent-side has no whoami frame: its single masked door request is
+            # the only gateway credential to check. Gateway and actor do whoami.
+            for name in (("door",) if body.get("shape") == "agent" else ("door", "whoami")):
+                f = next((x for x in body.get("frames", []) if x.get("id") == name), {})
+                params = (f.get("request") or {}).get("params") or []
+                expected = ["Authorization"] + (["X-Actor-Token"] if body.get("shape") == "actor" else [])
+                if not all(any(p.get("name") == n and p.get("value") == "Bearer [hidden]" for p in params) for n in expected): return False
+            return True
 
         def obs_cfg():
             """The observability slide: the wording is captions.md; the rows come from this take's own capture. A curated obs/obs-slide.json (written after the
@@ -387,8 +410,10 @@ def main():
                 if info.get("source") != "real":
                     if not SAMPLE: raise RuntimeError(f"the take needs Real mode (the lab says {info.get('source')!r}); refusing to record a mock")
                     page.evaluate("fetch('/api/mode', {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({source: 'real'})}).then(r => r.status)")
-                page.goto(APP + "/"); page.wait_for_selector("[data-testid=real-obo]", timeout=30000)
-                page.select_option("[data-testid=theme-select]", THEME); page.evaluate("px => { document.documentElement.style.fontSize = px; }", {"S": "14px", "M": "16px", "L": "18px"}[FONT])   # this lab has no font control: set the root size the family menu would (S 14, M 16, L 18)
+                page.goto(APP + "/"); page.locator('[data-testid="nav-real"]:visible').click(); page.wait_for_selector("[data-testid=real-obo]", timeout=30000)
+                page.locator("[data-testid=view-menu]:visible").click()
+                page.locator(f"[data-testid=view-pop] [data-testid=view-theme-{THEME}]").click()
+                page.evaluate("px => { document.documentElement.style.fontSize = px; }", {"S": "14px", "M": "16px", "L": "18px"}[FONT])   # this lab has no font control: set the root size the family menu would (S 14, M 16, L 18)
                 obo = page.evaluate("fetch('/api/real/obo').then(r => r.json())")
                 if not (obo.get("configured") and obo.get("shapes", {}).get("agent") and obo.get("shapes", {}).get("gateway")):
                     raise RuntimeError("the take needs both shapes configured in the lab's .env (agent door and gateway door)")
@@ -397,16 +422,15 @@ def main():
 
                 # ===================== Part 1: the agent exchanges (Agent-side, Pass Agent Token) =====================
                 body1, ok1 = run_shape("agent", "p1")
-                id_c, tok_c = claims_of(body1, 1), claims_of(body1, 2)
-                act1 = isinstance(tok_c.get("act"), dict) and bool(tok_c["act"].get("sub")) and tok_c.get("sub") == id_c.get("sub")
+                hidden1 = originals_hidden(body1)
                 door1 = next((f for f in body1["frames"] if f["n"] == 3), {}); tools1 = (door1.get("response") or {}).get("tools") or []
                 ref1 = next((f for f in body1["frames"] if f["n"] == 4), {}); ref1_json = json.dumps(ref1.get("response") or {})
                 meta1 = "resource_metadata" in ref1_json
-                log("part 1: act ok", act1, "| tools", len(tools1), "| refused status", (ref1.get("response") or {}).get("status"), "| resource_metadata in the challenge:", meta1)
-                result.update(part1_ok=ok1, part1_act_ok=act1, part1_tools=len(tools1), part1_resource_metadata=meta1, part1_run_id=body1.get("id"))
-                ok1 = ok1 and act1 and len(tools1) > 0 and (ref1.get("response") or {}).get("status") == 401 and meta1
-                open_frame(1); bubble("p1_signin", section("Decoded"), prefer="left"); close_frame()
-                open_frame(2); bubble("p1_exchange", section("Sent"), lines=exch_lines(), prefer="left"); bubble("p1_token", section("Decoded"), prefer="left"); close_frame()
+                log("part 1: originals hidden", hidden1, "| tools", len(tools1), "| refused status", (ref1.get("response") or {}).get("status"), "| resource_metadata in the challenge:", meta1)
+                result.update(part1_ok=ok1, part1_originals_hidden=hidden1, part1_tools=len(tools1), part1_resource_metadata=meta1, part1_run_id=body1.get("id"))
+                ok1 = ok1 and hidden1 and len(tools1) > 0 and (ref1.get("response") or {}).get("status") == 401 and meta1
+                open_frame(1); bubble("p1_signin", DLG, prefer="left"); close_frame()
+                open_frame(2); bubble("p1_exchange", section("Sent"), lines=exch_lines(), prefer="left"); bubble("p1_token", DLG, prefer="left"); close_frame()
                 open_frame(3)
                 bubble("p1_door", "[data-testid=frame-inferred]" if page.locator("[data-testid=frame-inferred]").count() else DLG, prefer="left")
                 bubble("p1_tools", section("Came back"), prefer="left"); close_frame()
@@ -419,15 +443,15 @@ def main():
                 # ===================== Part 2: the gateway exchanges too (Gateway OBO, Auth Mode obo) =====================
                 show_slide(SLIDES["console_obo"], extra=2.0, name="slide-console-obo", cap=30.0)
                 body2, ok2 = run_shape("gateway", "p2")
-                id2, tok2 = claims_of(body2, 1), claims_of(body2, 2)
+                hidden2 = originals_hidden(body2)
                 who = next((f for f in body2["frames"] if f["n"] == 4), {}); backend = who.get("backend") or {}
                 actor = backend.get("actor") or {}
                 nested = isinstance(actor.get("act"), dict) and bool(actor["act"].get("sub")) and bool(actor.get("sub"))
-                same_person = bool(backend.get("subject")) and backend.get("subject") == tok2.get("sub") == id2.get("sub")
+                person_reported = bool(backend.get("subject")) and backend.get("subject") == obo.get("user")
                 ref2 = next((f for f in body2["frames"] if f["n"] == 5), {}); meta2 = "resource_metadata" in json.dumps(ref2.get("response") or {})
-                log("part 2: backend actor nested", nested, "| same person at the backend", same_person, "| refused status", (ref2.get("response") or {}).get("status"), "| resource_metadata:", meta2)
-                result.update(part2_ok=ok2, part2_actor_nested=nested, part2_same_person=same_person, part2_resource_metadata=meta2, part2_run_id=body2.get("id"))
-                ok2 = ok2 and nested and same_person and (ref2.get("response") or {}).get("status") == 401 and meta2
+                log("part 2: originals hidden", hidden2, "| backend actor nested", nested, "| backend person reported", person_reported, "| refused status", (ref2.get("response") or {}).get("status"), "| resource_metadata:", meta2)
+                result.update(part2_ok=ok2, part2_originals_hidden=hidden2, part2_actor_nested=nested, part2_person_reported=person_reported, part2_resource_metadata=meta2, part2_run_id=body2.get("id"))
+                ok2 = ok2 and hidden2 and nested and person_reported and (ref2.get("response") or {}).get("status") == 401 and meta2
                 open_frame(2); bubble("p2_exchange", section("Sent"), lines=exch_lines(), prefer="left"); close_frame()
                 open_frame(3); bubble("p2_door", DLG, prefer="left"); close_frame()
                 open_frame(4); bubble("p2_whoami", section("What the backend"), prefer="left"); bubble("p2_act", tag_actor(), prefer="left"); close_frame()

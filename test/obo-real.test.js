@@ -26,9 +26,9 @@ const hits = {}; let lastSignInAuth = null;
 let actorGrantPosts = [];
 let actorToolsPosts = [];
 let actorWhoamiPosts = [];
-const knob = { flowDelayMs: 0, exchangeEcho: false, exchangeEchoOpaque: null, exchangeReflection: null, exchangeEchoNonString: false, exchangeFail: false, exchangeCode: null, exchangeStatus: 400, doorMode: "ok", delayMs: 0, refusalEcho: false, actorControlStatus: 0, actorControlBody: null, actorOpaqueToken: null, actorGrantNonString: false, actorGrantFail: false, actorGrantEmpty: false, opaqueTokens: false, opaqueSubject: null, backendCredentialReflection: false, backendCredentialValue: null, hostileToolName: false, credentialToolName: false, challengeCredential: false, backendCredentialKey: false, backendPayload: null };
+const knob = { flowDelayMs: 0, exchangedToken: null, exchangeEcho: false, exchangeEchoOpaque: null, exchangeReflection: null, exchangeEchoNonString: false, exchangeFail: false, exchangeCode: null, exchangeStatus: 400, doorMode: "ok", delayMs: 0, refusalEcho: false, actorControlStatus: 0, actorControlBody: null, actorOpaqueToken: null, actorGrantNonString: false, actorGrantFail: false, actorGrantEmpty: false, opaqueTokens: false, opaqueSubject: null, backendCredentialReflection: false, backendCredentialValue: null, hostileToolName: false, credentialToolName: false, challengeCredential: false, backendCredentialKey: false, backendPayload: null };
 const resetKnobs = () => {
-  Object.assign(knob, { flowDelayMs: 0, exchangeEcho: false, exchangeEchoOpaque: null, exchangeReflection: null, exchangeEchoNonString: false, exchangeFail: false, exchangeCode: null, exchangeStatus: 400, doorMode: "ok", delayMs: 0, refusalEcho: false, actorControlStatus: 0, actorControlBody: null, actorOpaqueToken: null, actorGrantNonString: false, actorGrantFail: false, actorGrantEmpty: false, opaqueTokens: false, opaqueSubject: null, backendCredentialReflection: false, backendCredentialValue: null, hostileToolName: false, credentialToolName: false, challengeCredential: false, backendCredentialKey: false, backendPayload: null });
+  Object.assign(knob, { flowDelayMs: 0, exchangedToken: null, exchangeEcho: false, exchangeEchoOpaque: null, exchangeReflection: null, exchangeEchoNonString: false, exchangeFail: false, exchangeCode: null, exchangeStatus: 400, doorMode: "ok", delayMs: 0, refusalEcho: false, actorControlStatus: 0, actorControlBody: null, actorOpaqueToken: null, actorGrantNonString: false, actorGrantFail: false, actorGrantEmpty: false, opaqueTokens: false, opaqueSubject: null, backendCredentialReflection: false, backendCredentialValue: null, hostileToolName: false, credentialToolName: false, challengeCredential: false, backendCredentialKey: false, backendPayload: null });
   actorGrantPosts = [];
   actorToolsPosts = [];
   actorWhoamiPosts = [];
@@ -63,7 +63,9 @@ before(async () => {
         if (p.get("client_secret") && p.get("client_secret") !== SIGNIN_SECRET) return reply(res, 401, { error: "invalid_client" });
         if (createHash("sha256").update(p.get("code_verifier")).digest("base64url") !== challenge) return reply(res, 400, { error: "invalid_grant" });
         const now = Math.floor(Date.now() / 1000);
-        return reply(res, 200, { id_token: knob.opaqueTokens ? jwt({}) : knob.opaqueSubject === "non-string" ? { authorization: SIGNIN_SECRET } : knob.opaqueSubject ?? jwt({ iss: base, sub: "stub-user", aud: "signin-client", iat: now, exp: now + 300 }) });
+        const subject = knob.opaqueTokens ? jwt({}) : knob.opaqueSubject === "non-string" ? { authorization: SIGNIN_SECRET } : knob.opaqueSubject ?? jwt({ iss: base, sub: "stub-user", aud: "signin-client", iat: now, exp: now + 300 });
+        if (typeof subject === "string") minted.add(subject);
+        return reply(res, 200, { id_token: subject });
       }
       if (req.headers.authorization !== basicOf("agent-client", AGENT_SECRET)) return reply(res, 401, { error: "invalid_client" });
       if (p.get("grant_type") === "client_credentials") {
@@ -85,7 +87,7 @@ before(async () => {
       lastExchange = Object.fromEntries(p);
       const target = p.get("audience") || p.get("resource");
       const now = Math.floor(Date.now() / 1000);
-      const t = jwt({ iss: base, sub: "stub-user", aud: target, client_id: "agent-client", act: { sub: "agent-client" }, scope: p.get("scope"), iat: now, exp: now + 3600 });
+      const t = knob.exchangedToken ?? jwt({ iss: base, sub: "stub-user", aud: target, client_id: "agent-client", act: { sub: "agent-client" }, scope: p.get("scope"), iat: now, exp: now + 3600 });
       minted.add(t);
       return reply(res, 200, { access_token: t, token_type: "Bearer" });
     }
@@ -139,7 +141,7 @@ PFO_OBO_AGENT_DOOR=${base}/agent/mcp
 PFO_OBO_GATEWAY_DOOR=${base}/gw/mcp
 `;
 const cfg = () => oboConfig(settings());
-// Issued subject and actor values are explicitly visible; password/client secrets never appear.
+// Original subject/exchanged/actor values, passwords and client secrets never appear.
 const noSecrets = (run) => {
   const text = JSON.stringify(run);
   for (const s of [PASSWORD, AGENT_SECRET, SIGNIN_SECRET]) assert.ok(!text.includes(s), "a secret leaked into the run");
@@ -180,9 +182,8 @@ test("agent-side run: sign in, exchange with audience, door lists tools, a made-
   assert.equal(lastExchange.subject_token_type, "urn:ietf:params:oauth:token-type:id_token");
   assert.equal(lastExchange.actor_token, undefined);
   const ex = run.frames[1];
-  assert.equal(ex.token.raw, [...minted][0]);
-  assert.equal(ex.token.header.alg, "none");
-  assert.equal(ex.token.claims.act.sub, "agent-client");
+  assert.equal(ex.token, undefined);
+  assert.equal(ex.response.status, 200);
   assert.deepEqual(run.frames[2].response.tools, ["ListTool", "SearchTool", "CountTool"]);
   assert.match(run.frames[2].inferred, /inferred/);
   const ref = run.frames[3].response;
@@ -192,15 +193,14 @@ test("agent-side run: sign in, exchange with audience, door lists tools, a made-
   noSecrets(run);
 });
 
-test("the exchange frame shows the actual subject token it sent and its decode, never the password", async () => {
+test("the exchange frame keeps credential names but hides the original token and decode", async () => {
   const run = await runReal(cfg(), { shape: "agent" });
   const params = Object.fromEntries(run.frames[1].request.params.map((p) => [p.name, p.value]));
-  assert.equal(params.subject_token, run.frames[0].token.raw);
+  assert.equal(params.subject_token, "[hidden]");
   assert.equal(params.actor_token, "not sent");
   assert.match(params["client authentication"], /client_secret_basic as agent-client/);
   assert.equal(run.frames.find((f) => f.id === "signin").request.params.find((p) => p.name === "password").value, "<not shown>");
-  assert.equal(params.subject_token.includes("eyJ"), true);
-  assert.equal(run.frames.find((f) => f.id === "exchange").token.claims.sub, "stub-user");
+  assert.equal(run.frames.every((f) => f.token === undefined), true);
 });
 
 test("gateway run: exchange with resource, door, whoami shows the backend's actor chain", async () => {
@@ -247,25 +247,21 @@ test("two-token actor run: one exchange without an actor, a client-credentials a
     scope: "mcp",
     "client authentication": "client_secret_basic as agent-client"
   });
-  assert.equal(grant.token.raw, actorToolsPosts[0].actor.replace(/^Bearer /, ""));
-  assert.equal(grant.token.claims.sub, "agent-client");
-  assert.equal(run.frames[1].token.claims.sub, "stub-user");
-  assert.notEqual(run.frames[1].token.raw, grant.token.raw);
+  assert.equal(grant.token, undefined);
+  assert.equal(run.frames[1].token, undefined);
   assert.equal(grant.note, "The actor is the agent's own client-credentials token; PingFederate validates it during the gateway's exchange, not the gateway. This is not a SPIRE workload identity.");
-  assert.equal(run.frames[3].request.params.find((p) => p.name === "Authorization").value, `Bearer ${run.frames[1].token.raw}`);
-  assert.equal(run.frames[3].request.params.find((p) => p.name === "X-Actor-Token").value, `Bearer ${grant.token.raw}`);
+  assert.equal(run.frames[3].request.params.find((p) => p.name === "Authorization").value, "Bearer [hidden]");
+  assert.equal(run.frames[3].request.params.find((p) => p.name === "X-Actor-Token").value, "Bearer [hidden]");
   assert.equal(run.frames[3].request.params.find((p) => p.name === "X-Actor-Token-Type").value, "urn:ietf:params:oauth:token-type:access_token");
   assert.equal(run.frames[3].request.params.find((p) => p.name === "body").value, '{"jsonrpc":"2.0","id":1,"method":"tools/list"}');
   assert.equal(run.frames[4].request.params.find((p) => p.name === "body").value, '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"whoami","arguments":{}}}');
   const evidence = buildRealEvidence(run);
   const doorHeader = evidence.find((hop) => hop.n === 4).request.headers;
-  assert.equal(doorHeader.Authorization, `Bearer ${run.frames[1].token.raw}`, "the exact issued subject access token is evidence's Authorization header");
-  assert.equal(doorHeader["X-Actor-Token"], `Bearer ${grant.token.raw}`, "the exact distinct issued actor token is evidence's X-Actor-Token header");
-  assert.equal(doorHeader.Authorization.includes("<made-up"), false);
-  const { tokensOf } = await import("../web/src/agent-run/tokenChain.js");
-  const chain = tokensOf(evidence);
-  assert.ok(chain.find((token) => token.raw === grant.token.raw)?.seen.some((where) => where.text === "sent as X-Actor-Token"));
-  assert.ok(chain.find((token) => token.raw === run.frames[1].token.raw)?.seen.some((where) => where.text === "sent in the Authorization header"));
+  assert.equal(doorHeader.Authorization, "Bearer [hidden]");
+  assert.equal(doorHeader["X-Actor-Token"], "Bearer [hidden]");
+  assert.equal(doorHeader["X-Actor-Token-Type"], "urn:ietf:params:oauth:token-type:access_token");
+  assert.notEqual(doorHeader.Authorization, subject, "the network still uses the original while Evidence hides it");
+  assert.notEqual(doorHeader["X-Actor-Token"], actor);
   assert.deepEqual(run.frames[4].backend.actor, { sub: "agent-client", act: { sub: "agent-client" } });
   assert.equal(run.frames[1].note.includes("without an actor_token"), true);
   const events = observeRealRun({ run });
@@ -289,7 +285,7 @@ test("two-token actor run with the garbage control: gateway 502 is the refusal, 
   const refusalFrame = run.frames.at(-1);
   assert.equal(refusalFrame.response.status, 502);
   assert.equal(refusalFrame.response.error, null, "the exact body stays internal; its Boolean outcome is public");
-  assert.equal(refusalFrame.request.params.find((p) => p.name === "Authorization").value, `Bearer ${run.frames[1].token.raw}`);
+  assert.equal(refusalFrame.request.params.find((p) => p.name === "Authorization").value, "Bearer [hidden]");
   assert.equal(refusalFrame.request.params.find((p) => p.name === "X-Actor-Token").value, "<made-up credential>");
   assert.equal(refusalFrame.request.params.find((p) => p.name === "X-Actor-Token-Type").value, "urn:ietf:params:oauth:token-type:access_token");
   assert.equal(actorWhoamiPosts.length, 1, "only the valid actor call reaches whoami");
@@ -379,6 +375,164 @@ test("an empty actor issuance response is a checked error, not a Bearer undefine
   assert.equal(hits["/gw/mcp"], beforeDoor);
 });
 
+test("What changed compares only named claim values and never guesses missing backend claims", async () => {
+  const { diffTokenClaims } = await import("../server/src/tokenClaimComparison.js");
+  const original = { sub: "person", aud: "gateway", scope: "mcp old:read", iss: "https://issuer.example", client_id: "agent", act: { sub: "old-actor" }, exp: 1234, header: "never-publish" };
+  const backend = { sub: "person", aud: "backend", scope: "mcp old:read", iss: "https://issuer.example", client_id: "agent" };
+  const diff = diffTokenClaims({ subject: original, backend, shape: "gateway" });
+  assert.deepEqual(diff.rows.map((row) => [row.name, row.status]), [["sub", "Unchanged"], ["aud", "Changed"], ["scope", "Unchanged"], ["iss", "Unchanged"], ["client_id", "Unchanged"], ["act", "Not reported"]]);
+  assert.equal(diff.rows[1].incoming.subject, "gateway");
+  assert.equal(diff.rows[1].outgoing, "backend");
+  assert.equal(diff.rows[5].outgoing, "not reported by the backend");
+  assert.deepEqual(diff.omitted, ["exp", "iat", "jti"]);
+  const notReported = diffTokenClaims({ subject: original, backend: { sub: "person" } }).rows.find((row) => row.name === "aud");
+  assert.equal(notReported.status, "Not reported");
+  assert.equal(notReported.outgoing, "not reported by the backend");
+  const added = diffTokenClaims({ subject: { sub: "person" }, backend: { sub: "person", scope: "mcp" } }).rows.find((row) => row.name === "scope");
+  assert.equal(added.status, "Added");
+  assert.equal(added.incoming.subject, "not present in the token the lab sent");
+  const actor = diffTokenClaims({ subject: { sub: "person" }, actor: { sub: "agent", scope: "mcp" }, backend: { sub: "person", actor: { sub: "agent" } }, shape: "actor" });
+  assert.deepEqual(actor.rows.map((row) => [row.name, row.status]), [["sub", "Changed"], ["aud", "Not reported"], ["scope", "Not reported"], ["iss", "Not reported"], ["client_id", "Not reported"], ["act", "Added"]]);
+  const actorScope = diffTokenClaims({ subject: { sub: "person" }, actor: { sub: "agent", scope: "mcp" }, backend: { actor: { sub: "agent" }, scope: "mcp" }, shape: "actor" });
+  assert.equal(actorScope.rows.find((row) => row.name === "scope").status, "Added");
+  assert.equal(actorScope.rows.find((row) => row.name === "scope").incoming.actor, "mcp");
+  assert.equal(actor.rows.find((row) => row.name === "act").status, "Added");
+  assert.equal(actor.rows.find((row) => row.name === "act").incoming.actor, "not present in the token the lab sent");
+  assert.equal(actor.rows.find((row) => row.name === "act").outgoing.sub, "agent");
+  const existingAct = diffTokenClaims({ subject: { act: { sub: "old-actor" } }, backend: { act: { sub: "old-actor" } }, shape: "gateway" }).rows.find((row) => row.name === "act");
+  assert.equal(existingAct.status, "Unchanged");
+  const changedAct = diffTokenClaims({ subject: { act: { sub: "old-actor" } }, backend: { act: { sub: "new-actor" } }, shape: "gateway" }).rows.find((row) => row.name === "act");
+  assert.equal(changedAct.status, "Changed");
+  assert.equal(diffTokenClaims({ shape: "agent" }), null);
+  assert.equal(diffTokenClaims({ subject: null, backend, shape: "gateway" }), null, "an undecodable original is unknown, not a token without claims");
+  assert.equal(diffTokenClaims({ subject: original, actor: null, backend, shape: "actor" }), null, "an undecodable actor cannot support a two-token comparison");
+  for (const invalid of [undefined, [], "opaque", 0, false]) {
+    assert.equal(diffTokenClaims({ subject: invalid, backend, shape: "gateway" }), null, "only a decoded JSON object can be a compared original");
+    assert.equal(diffTokenClaims({ subject: original, actor: invalid, backend, shape: "actor" }), null, "only a decoded JSON object can be a compared actor");
+  }
+  assert.doesNotMatch(JSON.stringify({ original, backend, diff }), /eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/);
+  assert.equal(JSON.stringify(diff).includes("never-publish"), false);
+  assert.match(JSON.stringify(diff), /not reported by the backend|Unchanged/);
+});
+
+test("a mapped original claim that repeats a credential withholds the comparison instead of reflecting it", async () => {
+  knob.opaqueSubject = jwt({ iss: base, sub: "stub-user" });
+  // The exchanged access token's scope is the separately issued original subject.
+  knob.exchangedToken = jwt({ iss: base, sub: "stub-user", scope: knob.opaqueSubject });
+  knob.actorOpaqueToken = jwt({ iss: base, sub: "agent-client", scope: "mcp" });
+  knob.backendPayload = { subject: "backend-person", audience: "backend-aud", actor: { sub: "backend-agent" } };
+  const { runToJson } = await import("../web/src/agent-run/runFile.js");
+  const run = await runReal(cfg(), { shape: "actor" });
+  assert.equal(run.frames.find((frame) => frame.id === "whoami").state, "ok");
+  assert.equal(run.tokenClaimComparison, undefined);
+  const saved = runToJson({ hops: buildRealEvidence(run) });
+  const record = await buildRunRecord({ run: { ...run, events: observeRealRun({ run }) }, readers: [] });
+  for (const value of [...minted, knob.opaqueSubject, knob.actorOpaqueToken]) {
+    for (const publicValue of [run, buildRealEvidence(run), saved, record]) assert.equal(JSON.stringify(publicValue).includes(value), false);
+  }
+});
+
+test("all three Real HTTP responses hide every original token and decoded token across Evidence, Save run and observability", async () => {
+  const { runToJson } = await import("../web/src/agent-run/runFile.js");
+  await withApi(settings(), async (j) => {
+    assert.equal((await j("/api/mode", { source: "real" })).status, 200);
+    for (const shape of ["agent", "gateway", "actor"]) {
+      resetKnobs();
+      const res = await j("/api/real/obo/run", { shape, refusal: true });
+      assert.equal(res.status, 200, shape);
+      assert.equal(res.body.ok, true, shape);
+      const hops = buildRealEvidence(res.body);
+      const events = observeRealRun({ run: res.body });
+      const record = await buildRunRecord({ run: { ...res.body, events }, readers: [] });
+      for (const [channel, projected] of [["API", res.body], ["Evidence", hops], ["Save run", runToJson({ hops })], ["observability", record]]) {
+        const json = JSON.stringify(projected);
+        assert.doesNotMatch(json, /eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/, `${shape}: ${channel} contains a JWT`);
+        assert.doesNotMatch(json, /Bearer [A-Za-z0-9._-]{30,}/, `${shape}: ${channel} contains a bearer token`);
+      }
+      const sentCredentials = [...minted, ...actorToolsPosts.map((call) => call.actor.replace(/^Bearer /, ""))];
+      assert.ok(sentCredentials.length >= (shape === "actor" ? 3 : 2), `the stub actually issued the expected credentials for ${shape}`);
+      for (const credential of sentCredentials) {
+        assert.doesNotMatch(JSON.stringify(res.body), new RegExp(credential.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")), `${shape}: original in API`);
+        assert.doesNotMatch(JSON.stringify(hops), new RegExp(credential.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")), `${shape}: original in Evidence`);
+        assert.doesNotMatch(JSON.stringify(record), new RegExp(credential.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")), `${shape}: original in observability`);
+      }
+      for (const frame of res.body.frames) {
+        assert.equal(frame.token, undefined, `${shape}: no issued raw or decoded original reaches frame ${frame.id}`);
+        for (const param of frame.request?.params || []) {
+          if (["Authorization", "X-Actor-Token"].includes(param.name)) assert.equal(param.value, frame.id === "refused" && (param.name === "X-Actor-Token" || shape !== "actor") ? "<made-up credential>" : "Bearer [hidden]", `${shape}: ${frame.id} ${param.name}`);
+          if (param.name === "subject_token") assert.equal(param.value, "[hidden]");
+        }
+      }
+      if (shape === "agent") assert.equal(hops.some((hop) => hop.tokenView?.role === "New token"), false);
+      else {
+        const cards = hops.filter((hop) => hop.tokenView?.role === "New token");
+        assert.equal(cards.length, 1);
+        assert.equal(cards[0].title, "New token (backend claims only)");
+        assert.deepEqual(cards[0].response.body.claims, { sub: "stub-user", act: { sub: shape === "actor" ? "agent-client" : "privilege-gw-obo", act: { sub: "agent-client" } }, aud: "backend-aud", scope: "mcp whoami:read", iss: base, client_id: "agent-client" });
+        const comparison = cards[0].response.body.tokenClaimComparison;
+        assert.equal(comparison.title, "What changed");
+        assert.equal(comparison.rows.find((row) => row.name === "aud").status, "Changed");
+        assert.equal(comparison.rows.find((row) => row.name === "aud").incoming.subject, `${base}/gw/mcp`);
+        assert.equal(comparison.rows.find((row) => row.name === "act").incoming.actor, shape === "actor" ? "not present in the token the lab sent" : undefined);
+        assert.equal(comparison.rows.some((row) => row.status === "Removed"), false);
+        assert.equal(comparison.omitted.join(", "), "exp, iat, jti");
+      }
+    }
+    assert.equal((await j("/api/mode", { source: "mock" })).status, 200);
+  });
+});
+
+test("malformed compared JWTs withhold the comparison while retaining backend claims", async () => {
+  const malformed = [`${b64({ alg: "none" })}.${b64({ sub: "stub-user" })}`, `not-json.${b64({ sub: "stub-user" })}.sig`, `${b64({ alg: "none" })}.${b64({ sub: "stub-user" })}.sig.extra`, `${b64([])}.${b64({ sub: "stub-user" })}.sig`];
+  for (const which of ["access", "actor"]) {
+    for (const value of malformed) {
+      if (which === "access") knob.exchangedToken = value;
+      else knob.actorOpaqueToken = value;
+      const run = await runReal(cfg(), { shape: "actor" });
+      assert.equal(run.frames.find((frame) => frame.id === "whoami").state, "ok");
+      assert.equal(run.tokenClaimComparison, undefined, `${which}: invalid compact token cannot support a comparison`);
+      const card = buildRealEvidence(run).find((hop) => hop.tokenView?.role === "New token");
+      assert.equal(card.response.body.claims.sub, "stub-user");
+      assert.equal(card.response.body.tokenClaimComparison, undefined);
+      for (const projected of [run, card]) assert.equal(JSON.stringify(projected).includes(value), false);
+      resetKnobs();
+    }
+  }
+});
+
+test("opaque original subject, access and actor values never reach any Real public projection", async () => {
+  knob.opaqueSubject = "synthetic-original-subject-value";
+  const run = await runReal(cfg(), { shape: "actor", refusal: true });
+  const { runToJson } = await import("../web/src/agent-run/runFile.js");
+  const hops = buildRealEvidence(run);
+  const record = await buildRunRecord({ run: { ...run, events: observeRealRun({ run }) }, readers: [] });
+  for (const projected of [run, hops, runToJson({ hops }), record]) assert.equal(JSON.stringify(projected).includes(knob.opaqueSubject), false);
+  assert.equal(run.frames.some((frame) => frame.token), false);
+});
+
+test("an opaque compared access or actor original makes the comparison unavailable without hiding backend claims", async () => {
+  const { runToJson } = await import("../web/src/agent-run/runFile.js");
+  for (const [which, value] of [["access", "synthetic-original-access-value"], ["actor", "synthetic-original-actor-value"]]) {
+    if (which === "access") knob.exchangedToken = value;
+    if (which === "actor") knob.actorOpaqueToken = value;
+    const run = await runReal(cfg(), { shape: "actor", refusal: true });
+    assert.equal(run.frames.find((frame) => frame.id === "whoami").state, "ok");
+    assert.equal(run.tokenClaimComparison, undefined, `${which}: unknown original claims cannot imply Added`);
+    const hops = buildRealEvidence(run);
+    const card = hops.find((hop) => hop.tokenView?.role === "New token");
+    assert.equal(card.response.body.claims.sub, "stub-user");
+    assert.equal(card.response.body.tokenClaimComparison, undefined, `${which}: Evidence also withholds the comparison`);
+    const saved = runToJson({ hops });
+    const record = await buildRunRecord({ run: { ...run, events: observeRealRun({ run }) }, readers: [] });
+    for (const projected of [run, hops, saved, record]) {
+      assert.equal(JSON.stringify(projected).includes(value), false);
+      assert.equal(JSON.stringify(projected).includes("tokenClaimComparison"), false);
+    }
+    assert.equal(run.frames.some((frame) => frame.token), false);
+    resetKnobs();
+  }
+});
+
 test("the Real API accepts the actor shape and returns the complete stubbed two-token run", async () => {
   await withApi(settings(), async (j) => {
     assert.equal((await j("/api/mode", { source: "real" })).status, 200);
@@ -390,10 +544,8 @@ test("the Real API accepts the actor shape and returns the complete stubbed two-
     assert.equal(body.frames[4].id, "whoami");
     assert.equal(actorGrantPosts[0].resource, `${base}/gw/mcp`);
     assert.match(actorToolsPosts[0].actor, /^Bearer eyJ/);
-    assert.equal(body.frames[1].token.raw, actorToolsPosts[0].authorization.replace(/^Bearer /, ""));
-    assert.equal(body.frames[2].token.raw, actorToolsPosts[0].actor.replace(/^Bearer /, ""));
-    assert.notEqual(body.frames[1].token.raw, body.frames[2].token.raw);
-    assert.equal(body.frames[0].token.claims.sub, "stub-user");
+    assert.equal(body.frames.every((frame) => frame.token === undefined), true);
+    assert.notEqual(actorToolsPosts[0].authorization, actorToolsPosts[0].actor, "two different credentials still reach the stub");
     assert.equal(actorWhoamiPosts.length, 1);
     assert.equal((await j("/api/mode", { source: "mock" })).status, 200);
   });
@@ -416,25 +568,21 @@ test("a shape whose door is not configured is refused 409; an unknown shape 400"
   await assert.rejects(runReal(oboConfig(""), { shape: "agent" }), (e) => e.status === 409);
 });
 
-test("Real responses display issued raw tokens and decodes, but never the made-up control or secrets", async () => {
+test("Real responses hide original raw tokens and decodes, and the made-up control and secrets", async () => {
   const run = await runReal(cfg(), { shape: "agent", refusal: true });
   assert.equal(JSON.stringify(run).includes(MADE_UP_TOKEN), false);
-  assert.equal(run.frames[0].token.raw.includes("eyJ"), true);
-  assert.equal(run.frames[2].request.params.find((p) => p.name === "Authorization").value, `Bearer ${run.frames[1].token.raw}`);
-  assert.equal(run.frames[0].token.claims.sub, "stub-user");
-  assert.equal(run.frames[0].token.header.alg, "none");
-  assert.equal(run.frames[0].token.hash, undefined);
-  assert.equal(run.frames[1].token.lifetimeSec, undefined);
+  assert.equal(run.frames.every((f) => f.token === undefined), true);
+  assert.equal(run.frames[2].request.params.find((p) => p.name === "Authorization").value, "Bearer [hidden]");
+  assert.match(run.frames[0].summary, /stay server-side/);
   noSecrets(run);
 });
 
-test("opaque issued tokens remain raw and explicitly have no invented decoded claims", async () => {
+test("opaque issued tokens are hidden and never gain invented decoded claims", async () => {
   knob.opaqueSubject = "opaque-subject-issued-by-pingfederate";
   const run = await runReal(cfg(), { shape: "agent" });
-  assert.equal(run.frames[0].token.raw, "opaque-subject-issued-by-pingfederate");
-  assert.equal(run.frames[1].request.params.find((p) => p.name === "subject_token").value, knob.opaqueSubject);
-  assert.equal(run.frames[0].token.claims, undefined);
-  assert.match(run.frames[0].token.note, /not a decodable JWT/);
+  assert.equal(run.frames.every((f) => f.token === undefined), true);
+  assert.equal(run.frames[1].request.params.find((p) => p.name === "subject_token").value, "[hidden]");
+  assert.equal(JSON.stringify(run).includes(knob.opaqueSubject), false);
   noSecrets(run);
 });
 
@@ -448,7 +596,7 @@ test("an unlabelled opaque subject reflected by a later exchange error never rea
     const response = await j("/api/real/obo/run", { shape: "agent" });
     assert.equal(response.status, 200);
     run = response.body;
-    assert.equal(response.body.frames[0].token.raw, opaque, "the issued value is intentionally shown on its sign-in frame");
+    assert.equal(response.body.frames[0].token, undefined, "the sign-in response never publishes its original credential");
     assert.equal(response.body.frames[1].summary.includes(opaque), false, "the exchange error does not reflect it");
     assert.equal((await j("/api/mode", { source: "mock" })).status, 200);
   });
@@ -456,13 +604,12 @@ test("an unlabelled opaque subject reflected by a later exchange error never rea
   const { runToJson } = await import("../web/src/agent-run/runFile.js");
   const saved = runToJson({ hops });
   const record = await buildRunRecord({ run: { ...run, events: observeRealRun({ run }) }, readers: [] });
-  const issued = run.frames[0].token;
-  assert.equal(issued.raw, opaque);
-  assert.equal(run.frames[1].request.params.find((p) => p.name === "subject_token").value, opaque);
-  // The same run intentionally saves its issuance evidence. Token-free observability
-  // and upstream error text remain the reflection boundary.
+  assert.equal(run.frames[0].token, undefined);
+  assert.equal(run.frames[1].request.params.find((p) => p.name === "subject_token").value, "[hidden]");
+  // Token-free Evidence, Save run, observability and upstream error text all
+  // preserve the same reflection boundary.
   for (const channel of [record, run.frames[1].summary, ...observeRealRun({ run }).map((row) => row.message)]) assert.equal(JSON.stringify(channel).includes(opaque), false);
-  assert.ok(saved.includes(opaque), "Save run includes only this demo's authorized issued-token evidence");
+  assert.equal(saved.includes(opaque), false, "Save run never includes an original token");
   assert.match(run.frames[1].summary, /upstream error text is withheld/);
   assert.equal(hops.some((hop) => hop.response.body?.backend), false, "no backend claims exist to reflect the failed exchange");
 });
@@ -539,11 +686,11 @@ test("JSON-escaped credentials reflected by backend claims are withheld from raw
     for (const channel of [JSON.stringify(hops), saved, JSON.stringify(record)]) {
       assert.equal(channel.toLowerCase().includes(encodeURIComponent(credential).toLowerCase()), false);
     }
-    assert.ok(saved.includes(JSON.stringify(credential).slice(1, -1)), "Save run preserves its explicit raw issuance; escaped serialized text is not a separate credential");
+    assert.equal(saved.includes(JSON.stringify(credential).slice(1, -1)), false, "Save run hides escaped opaque originals too");
     assert.equal(JSON.stringify(record).includes(credential), false);
     for (const frame of run.frames.slice(2)) assert.equal(JSON.stringify(frame).includes(credential), false);
-    assert.equal(run.frames[0].token.raw, credential);
-    assert.equal(run.frames[1].request.params.find((p) => p.name === "subject_token").value, credential);
+    assert.equal(run.frames[0].token, undefined);
+    assert.equal(run.frames[1].request.params.find((p) => p.name === "subject_token").value, "[hidden]");
   }
 });
 
@@ -582,9 +729,11 @@ test("a nested backend object key reflecting a credential is withheld before any
 
 test("an embedded original JWT is withheld before backend claims and observability can expose it", async () => {
   const { runToJson } = await import("../web/src/agent-run/runFile.js");
-  await runReal(cfg(), { shape: "gateway" });
   // Keep the original inside this in-process fixture; it is never response data.
-  const original = [...minted][0];
+  // Supply it explicitly: selecting the first minted value made this test depend
+  // on whether the subject and exchange JWTs happened to serialize identically.
+  const original = jwt({ iss: base, sub: "stub-user", aud: "signin-client" });
+  knob.opaqueSubject = original;
   const subject = `prefix-${original}`;
   assert.match(subject, /^prefix-[^.]+\.[^.]+\.[^.]+$/);
   knob.backendPayload = { subject, audience: "backend-aud", actor: { sub: "agent-client" } };
@@ -595,7 +744,7 @@ test("an embedded original JWT is withheld before backend claims and observabili
   const saved = runToJson({ hops });
   const record = await buildRunRecord({ run: { ...run, events: observeRealRun({ run }) }, readers: [] });
   assert.equal(run.frames.filter((frame) => frame.id === "whoami").some((frame) => frame.backend || frame.error), false, "the raw frame withholds the hostile backend payload");
-  assert.equal(JSON.parse(saved).hops.some((hop) => hop.response.body?.backend || hop.tokenView?.role === "New token"), false, "Save run contains no backend reflection or inferred replacement; authorized issuance remains visible");
+  assert.equal(JSON.parse(saved).hops.some((hop) => hop.response.body?.backend || hop.tokenView?.role === "New token"), false, "Save run contains no backend reflection or inferred replacement; original issuance stays hidden");
   assert.equal(saved.includes(subject), false, "Save run contains no prefixed reflection");
   assert.equal(JSON.stringify(record).includes(original), false, "observability stays token-free");
   assert.equal(hops.filter((hop) => hop.response.body?.backend).length, 0, "Evidence withholds the entire hostile backend object");
