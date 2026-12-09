@@ -3,11 +3,10 @@ import FloatingDialog from "./floating-dialog/FloatingDialog";
 import Json from "./components/JsonPane.jsx";
 import { useApi, postJson } from "./api.js";
 import AdminLookup from "./AdminLookup.jsx";
-import { RawToken } from "./agent-run/TokensView.jsx";
 
 // Real mode: every frame opens a pop-out with the request, response and backend's
-// claims. This demo shows its issued tokens through the shared token kit's decoder;
-// client secrets, password and the made-up control credential never reach this page.
+// claims. Issued subject, exchanged access and actor tokens stay server-side;
+// credential names remain but their values, decodes and the made-up control stay hidden.
 
 const SHAPES = [
   { id: "agent", label: "Agent-side (Pass Agent Token)", blurb: "The agent trades the person's ID token for an access token and calls the door. Privilege checks the token." },
@@ -38,19 +37,7 @@ function FrameDetail({ frame }) {
         </section>
       )}
       {frame.note && <p className="hint" data-testid="frame-note">{frame.note}</p>}
-      {frame.token && (
-        <section data-testid={frame.token.hidden ? "frame-token-hidden" : "frame-token"}>
-          <h3>{frame.token.kind}: {frame.token.hidden ? "withheld" : "issued by PingFederate"}</h3>
-          {frame.token.hidden ? <p className="hint">No credential is displayed for this unavailable or legacy frame. Nothing is invented.</p> : frame.token.header && frame.token.claims ? <>
-            <RawToken raw={frame.token.raw} />
-            <Json value={{ header: frame.token.header, claims: frame.token.claims }} label="Decoded header and claims: decoded here for education; signature not verified" testId="frame-token-claims" decode={false} />
-          </> : <>
-            <pre aria-label="Raw opaque token" data-testid="frame-token-opaque">{frame.token.raw}</pre>
-            <p className="hint" data-testid="frame-token-unreadable">Unreadable: this issued opaque value has no decoded header or claims. Nothing is invented.</p>
-          </>}
-          <p className="hint" data-testid="frame-token-note">{frame.token.note}</p>
-        </section>
-      )}
+      {frame.token && <p className="hint" data-testid="frame-token-hidden">Original token values and decoded claims are not shown.</p>}
       {frame.backend && (
         <section>
           <h3>What the backend reported</h3>
@@ -139,7 +126,7 @@ export default function RealObo({ onRan }) {
           </button>
         ))}
       </div>
-      <p className="hint">{SHAPES.find((s) => s.id === shape).blurb} The issued subject and actor tokens are shown raw and decoded for this demo. Passwords, client secrets and made-up control credentials are hidden; only backend whoami claims describe a gateway New token.</p>
+      <p className="hint">{SHAPES.find((s) => s.id === shape).blurb} Subject, exchanged access and actor tokens are never shown raw or decoded. Passwords, client secrets and made-up control credentials are hidden; backend whoami claims alone describe a gateway New token.</p>
       <div className="flow-controls">
         <label><input type="checkbox" checked={refusal} onChange={(e) => setRefusal(e.target.checked)} /> CONTROL: {shape === "actor" ? "send a valid subject with a garbage actor (expected HTTP 502; whoami is not called)" : "try a made-up token (expected refusal)"}</label>
         <button type="button" className="real-run" disabled={busy || !available(shape)} onClick={start} data-testid="real-obo-run">

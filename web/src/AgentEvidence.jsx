@@ -6,7 +6,8 @@ import EvidenceColumn from "./agent-run/EvidenceColumn.jsx";
 import useRevealedHops from "./agent-run/useRevealedHops.js";
 import useChatResume from "./agent-run/useChatResume.js";
 import { nowOf } from "./agent-run/nowLine.js";
-import ConsoleViews from "./agent-run/ConsoleViews.jsx";
+import ConsoleViews from "./RealTokenSurface.jsx";
+import RealTokensView, { MockWhatChanged } from "./RealTokensView.jsx";
 import ShellBar from "./top-menu/ShellBar.jsx";
 import Json from "./components/JsonPane.jsx";
 import { governanceOf } from "./agent-run/governance.js";
@@ -290,11 +291,12 @@ export default function AgentEvidence({ catalog = { scenarios: [] }, source = "m
       onReplay={live.replay}
       JsonView={Json}
       active={!hidden}
-      lead={source === "real" ? <p className="hint">The issued subject and actor tokens are intentionally shown raw and decoded for this demo; decoding does not verify their signatures. Sequence, Movie reel, Topology and Flow distinguish observed replies from inferred gateway exchange and dispatch hops.</p> : undefined}
+      viewContent={{ tokens: source === "real" ? <RealTokensView shown={live.shown} /> : <MockWhatChanged hops={live.shown} /> }}
+      lead={source === "real" ? <p className="hint">Subject, exchanged access and actor token values and decodes stay server-side. The server compares only selected original claim values with backend-reported claims. Sequence, Movie reel, Topology and Flow distinguish observed replies from inferred gateway exchange and dispatch hops.</p> : undefined}
       onSkip={live.skip}
       saveTurns={turns.filter((t) => t.runId === current?.run?.id)}
       real={source === "real"}
-      noViewText={source === "real" ? "Choose Tokens for the issued subject and actor tokens and the gateway's backend-observed claims, or Raw Real frames for the individual calls." : undefined}
+      noViewText={source === "real" ? "Choose Tokens for the gateway's backend-observed claims and the server-computed comparison, or Raw Real frames for the individual calls with all original credentials hidden." : undefined}
       // The legacy studio graph has different nodes from this run. The shared kit draws only observed hops instead.
       starterCast={source === "real" ? ["browser", "bff", "idp", "privilege", "mcp"] : ["browser", "bff", "idp", "gateway", "privilege", "mcp"]}
     >
