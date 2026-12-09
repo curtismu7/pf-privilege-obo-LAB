@@ -2,6 +2,7 @@ import { describe, it, expect, beforeAll, afterEach, vi } from "vitest";
 import { render, screen, fireEvent, waitFor, cleanup, within, act } from "@testing-library/react";
 import React from "react";
 import App from "../web/src/App.jsx";
+const activeShell = () => within(document.querySelector(".agent-lab-root > div:not([hidden])"));
 import RealObo from "../web/src/RealObo.jsx";
 import { setJsonView } from "../web/src/components/JsonPane.jsx";
 
@@ -15,12 +16,17 @@ beforeAll(() => {
 afterEach(() => { cleanup(); setJsonView("raw"); });
 
 const CONFIG = { configured: true, shapes: { agent: true, gateway: true, actor: true }, user: "demo-person", issuerHost: "pf.example", doors: {} };
+const b64 = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
+const jwt = (payload) => `${b64({ alg: "none", typ: "JWT" })}.${b64(payload)}.`;
+const SUBJECT = jwt({ sub: "demo-person", act: { sub: "agent-client" } });
+const ACTOR = jwt({ sub: "agent-client" });
+const token = (kind, raw) => ({ kind, raw, header: { alg: "none", typ: "JWT" }, claims: JSON.parse(Buffer.from(raw.split(".")[1], "base64url").toString()), note: "Decoded without verifying its signature." });
 const actorRun = () => ({
   ...RUN,
   shape: "actor",
   frames: [
     ...RUN.frames.slice(0, 2),
-    { n: 3, id: "actor-grant", title: "Issue the actor token (client credentials)", state: "ok", ms: 20, summary: "Actor token issued: sub = agent-client, no act.", request: { method: "POST", url: "pf.example/as/token.oauth2", params: [{ name: "resource", value: "https://gw.example/app/mcp" }, { name: "scope", value: "mcp" }] }, response: { status: 200 }, token: { kind: "actor access token", hidden: true }, note: "The actor is the agent's own client-credentials token; PingFederate validates it during the gateway's exchange, not the gateway. This is not a SPIRE workload identity." },
+    { n: 3, id: "actor-grant", title: "Issue the actor token (client credentials)", state: "ok", ms: 20, summary: "Actor token issued: sub = agent-client, no act.", request: { method: "POST", url: "pf.example/as/token.oauth2", params: [{ name: "resource", value: "https://gw.example/app/mcp" }, { name: "scope", value: "mcp" }] }, response: { status: 200 }, token: token("actor access token", ACTOR), note: "The actor is the agent's own client-credentials token; PingFederate validates it during the gateway's exchange, not the gateway. This is not a SPIRE workload identity." },
     { n: 4, id: "door", title: "Call the gateway with subject and actor tokens", state: "ok", ms: 30, summary: "Accepted: HTTP 200 with whoami.", request: { method: "POST", url: "gw.example/app/mcp", params: [{ name: "Authorization", value: "<hidden>" }, { name: "X-Actor-Token", value: "<hidden>" }, { name: "X-Actor-Token-Type", value: "urn:ietf:params:oauth:token-type:access_token" }] }, response: { status: 200 }, spec: [] },
     { n: 5, id: "whoami", title: "Ask the backend who it saw (whoami)", state: "ok", ms: 30, summary: "The backend verified.", request: { method: "POST", url: "gw.example/app/mcp", params: [{ name: "X-Actor-Token", value: "<hidden>" }] }, response: { status: 200 }, backend: { subject: "demo-person", actor: { sub: "agent-client", act: { sub: "agent-client" } } }, spec: [] }
   ]
@@ -28,8 +34,8 @@ const actorRun = () => ({
 const RUN = {
   shape: "agent", ok: true, ms: 1234, at: "2026-11-22T00:00:00Z", user: "demo-person",
   frames: [
-    { n: 1, id: "signin", title: "Sign in as the person", state: "ok", ms: 800, summary: "Signed in. The original ID token and its claims stay server-side.", request: { method: "POST", url: "pf.example/as/authorization.oauth2", params: [{ name: "password", value: "<not shown>" }] }, response: { status: 200 }, token: { kind: "ID token", hidden: true }, spec: [] },
-    { n: 2, id: "exchange", title: "Exchange for an access token (RFC 8693)", state: "ok", ms: 90, summary: "Access token issued.", request: { method: "POST", url: "pf.example/as/token.oauth2", params: [{ name: "audience", value: "https://gw.example/app/mcp" }, { name: "actor_token", value: "not sent" }] }, response: { status: 200 }, token: { kind: "access token", hidden: true }, spec: [{ ref: "RFC 8693 §4.1", note: "act names the current actor." }] },
+    { n: 1, id: "signin", title: "Sign in as the person", state: "ok", ms: 800, summary: "Signed in. The original ID token and its claims stay server-side.", request: { method: "POST", url: "pf.example/as/authorization.oauth2", params: [{ name: "password", value: "<not shown>" }] }, response: { status: 200 }, token: token("ID token", SUBJECT), spec: [] },
+    { n: 2, id: "exchange", title: "Exchange for an access token (RFC 8693)", state: "ok", ms: 90, summary: "Access token issued.", request: { method: "POST", url: "pf.example/as/token.oauth2", params: [{ name: "audience", value: "https://gw.example/app/mcp" }, { name: "actor_token", value: "not sent" }] }, response: { status: 200 }, token: token("access token", SUBJECT), spec: [{ ref: "RFC 8693 §4.1", note: "act names the current actor." }] },
     { n: 3, id: "door", title: "Call the door with that token", state: "ok", ms: 300, summary: "Accepted: HTTP 200 with 3 tools.", request: { method: "POST", url: "gw.example/app/mcp", params: [] }, response: { status: 200, tools: ["A", "B", "C"] }, inferred: "Privilege is configured to check the audience.", spec: [] },
     { n: 4, id: "refused", title: "Try the same call with a made-up token", state: "refused", controlCompleted: true, ms: 60, summary: "Refused: HTTP 401 with a WWW-Authenticate challenge.", request: { method: "POST", url: "gw.example/app/mcp", params: [] }, response: { status: 401, challenge: { present: true } }, spec: [{ ref: "RFC 9110 §15.5.2", note: "A 401 carries a challenge." }] },
   ],
@@ -54,12 +60,12 @@ describe("Real OBO page", () => {
     const calls = mockFetch();
     render(<App />);
     await screen.findByTestId("wtt-select");
-    fireEvent.click(screen.getByTestId("tab-real-frames"));
+    fireEvent.click(activeShell().getByTestId("nav-real"));
     await screen.findByTestId("real-obo-run");
     expect(screen.queryByTestId("turn")).toBeNull();
     fireEvent.click(screen.getByTestId("real-obo-run"));
     await screen.findByTestId("real-obo-frames");
-    fireEvent.click(screen.getByTestId("reset"));
+    fireEvent.click(activeShell().getByTestId("reset"));
     await waitFor(() => expect(screen.queryByTestId("real-obo-frames")).toBeNull());
     expect(calls.filter((c) => c.path === "/api/reset")).toHaveLength(1);
   });
@@ -73,12 +79,12 @@ describe("Real OBO page", () => {
       : reply(path, opts);
     render(<App />);
     await screen.findByTestId("wtt-select");
-    fireEvent.click(screen.getByTestId("tab-real-frames"));
+    fireEvent.click(activeShell().getByTestId("nav-real"));
     await screen.findByTestId("real-obo-run");
     fireEvent.click(screen.getByTestId("real-obo-run"));
     await waitFor(() => expect(screen.getByTestId("real-obo-run").disabled).toBe(true));
     expect(screen.queryByTestId("turn")).toBeNull();
-    fireEvent.click(screen.getByTestId("reset"));
+    fireEvent.click(activeShell().getByTestId("reset"));
     await waitFor(() => expect(screen.getByTestId("real-obo-run").disabled).toBe(false));
     expect(calls.filter((c) => c.path === "/api/reset")).toHaveLength(1);
     await act(async () => { respond(); });
@@ -148,7 +154,7 @@ describe("Real OBO page", () => {
     expect(calls.find((c) => c.path === "/api/real/obo/run").body.refusal).toBe(false);
   });
 
-  it("opening a frame hides the original token and decoded claims but keeps parameters and spec notes", async () => {
+  it("opening a frame shows the issued token Encoded/Decoded and keeps parameters and spec notes", async () => {
     mockFetch();
     render(<RealObo />);
     await waitFor(() => expect(screen.getByTestId("real-obo-run")).toBeTruthy());
@@ -160,9 +166,12 @@ describe("Real OBO page", () => {
     expect(detail.textContent).toMatch(/not sent/);
     expect(detail.textContent).toMatch(/RFC 8693 §4\.1/);
     expect(detail.textContent).not.toMatch(/sha256\/8 ffff0000/);
-    expect(detail.textContent).not.toMatch(/demo-person/);
-    expect(screen.queryByTestId("frame-token")).toBeNull();
-    expect(detail.textContent).not.toMatch(/shown in full because this is a demo/);
+    expect(screen.getByTestId("frame-token")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Encoded", exact: true })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Decoded", exact: true }));
+    expect(screen.getByRole("button", { name: "Decoded", exact: true })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("frame-token-claims").textContent).toContain("demo-person");
+    expect(detail.textContent).not.toMatch(/Hidden before serialization/);
   });
 
   it("a frame that carries an inference says it was inferred", async () => {
@@ -183,7 +192,7 @@ describe("Real OBO page", () => {
     expect(screen.getByRole("button", { name: /Agent-side/ }).disabled).toBe(true);
   });
 
-  it("Two tokens (actor) explains the roles, posts that shape, keeps header names and hides the actor token", async () => {
+  it("Two tokens (actor) shows its distinct actor token, keeps header names and hides the made-up control", async () => {
     const calls = mockFetch({ run: actorRun() });
     render(<RealObo />);
     await waitFor(() => expect(screen.getByRole("button", { name: "Two tokens (actor)" })).toBeTruthy());
@@ -195,9 +204,12 @@ describe("Real OBO page", () => {
     await waitFor(() => expect(screen.getByTestId("real-obo-frames")).toBeTruthy());
     expect(calls.find((c) => c.path === "/api/real/obo/run").body).toEqual({ shape: "actor", refusal: true });
     fireEvent.click(screen.getByTestId("frame-3"));
-    await waitFor(() => expect(screen.getByTestId("frame-token-hidden").textContent).toMatch(/Hidden before serialization/));
-    expect(screen.queryByTestId("frame-token")).toBeNull();
-    expect(screen.getByTestId("frame-detail").textContent).not.toMatch(/Decoded actor access token|actor\.raw\.token|d34db33f/);
+    await screen.findByTestId("frame-token");
+    expect(screen.getByTestId("frame-token").textContent).toContain("actor access token");
+    expect(screen.getByTestId("frame-detail").textContent).toContain(ACTOR);
+    expect(screen.getByTestId("frame-detail").textContent).not.toMatch(/not-a-valid-token/);
+    fireEvent.click(screen.getByRole("button", { name: "Decoded", exact: true }));
+    expect(screen.getByTestId("frame-token-claims").textContent).toContain("agent-client");
     fireEvent.click(screen.getAllByRole("button", { name: "Close" })[0]);
     fireEvent.click(screen.getByTestId("frame-4"));
     await waitFor(() => expect(screen.getByTestId("frame-params").textContent).toContain("X-Actor-Token"));
@@ -306,7 +318,8 @@ describe("Real mode in the app", () => {
   it("keeps the Raw Real frames inspector on its retained tab and says it is live", async () => {
     mockFetch({ source: "real" });
     render(<App />);
-    fireEvent.click(await screen.findByTestId("tab-real-frames"));
+    await screen.findByTestId("console-view");
+    fireEvent.click(activeShell().getByTestId("nav-real"));
     await waitFor(() => expect(screen.getByTestId("real-obo")).toBeTruthy());
     expect(screen.queryByTestId("scenario-picker")).toBeNull();
     // No modal until /api/info has answered, then REAL (the mode is read from the server).
@@ -334,7 +347,8 @@ describe("Real mode in the app", () => {
     });
     watch.observe(document.body, { childList: true, subtree: true, attributes: true, attributeOldValue: true, attributeFilter: ["data-mode"] });
     render(<App />);
-    await waitFor(() => expect(screen.getByTestId("scenario-picker")).toBeTruthy());
+    await screen.findByText("Loading the lab…");
+    expect(document.querySelector(".agent-lab-root")).toBeNull();
     expect(screen.queryByTestId("mode-modal")).toBeNull();
     release();
     await waitFor(() => expect(screen.getByTestId("mode-modal").getAttribute("data-mode")).toBe("real"));

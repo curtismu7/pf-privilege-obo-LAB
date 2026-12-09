@@ -441,6 +441,22 @@ export default function TopMenu({
               </div>
             )
             : children}
+          {mode && (
+            <div className="pop__row">
+              <span className="section-label" id="sheet-mode">Mode</span>
+              <div className="seg" role="group" aria-labelledby="sheet-mode" data-testid="sheet-mode-seg">
+                <button type="button" aria-pressed={mode.value === "mock"} data-testid="sheet-mode-mock" onClick={() => mode.value !== "mock" && mode.onChange("mock")}>Mock</button>
+                <button
+                  type="button"
+                  aria-pressed={mode.value === "real"}
+                  aria-disabled={mode.realAvailable === false}
+                  data-testid="sheet-mode-real"
+                  title={mode.realAvailable === false ? (mode.realHint || "Real is not configured. Mock keeps working.") : (mode.realHintAlways ? (mode.realHint || undefined) : undefined)}
+                  onClick={() => { if (mode.realAvailable !== false && mode.value !== "real") mode.onChange("real"); }}
+                >Real{mode.realAvailable === false && <Icon d={ICONS.lock} />}</button>
+              </div>
+            </div>
+          )}
           {demoStory && (
             <div className="pop__row">
               <span className="section-label" id="sheet-story">Demo or Story</span>

@@ -10,7 +10,8 @@
 // Rules this file keeps (rule 19, and the lab's honesty rule):
 // - Settings come from this lab's own .env (or the environment). Nothing about a tenant is in the repo.
 // - A client secret and the person's password are never returned, logged or put in an error (write-only).
-//   Original subject and actor tokens never leave this module. Only backend whoami claims are returned (owner 2026-12-08).
+//   This demo intentionally displays PingFederate-issued subject and actor tokens, raw and decoded.
+//   Passwords, client secrets, sign-in codes, PKCE verifiers and the made-up control credential never leave this module.
 // - Redirects are never followed. Every call has a timeout and a size cap.
 // - What Privilege checked is not reported as if the gateway said it: a real gateway returns no per-check detail,
 //   so the door frame says "accepted" or "refused" and the checks are labelled inferred.
@@ -116,7 +117,7 @@ export function publicView(cfg) {
 
 // ---- helpers ---------------------------------------------------------------------------------------------------
 
-const issued = () => ({ hidden: true, note: "The original token value and its decoded claims are not returned to the browser or saved." });
+// Issued-token display is deliberately scoped to sign-in, exchange and actor-grant frames.
 
 // OAuth error codes are useful only when they match the registry in RFC 6749 /
 // RFC 8693. An arbitrary upstream string is free text, not a safe code to echo.
@@ -271,6 +272,28 @@ function challengeOf(headers) {
   return { present: Boolean(raw), scheme: raw.split(/[ ,]/)[0] || null, params: out };
 }
 
+// Project only a token this run actually received from PingFederate. Decoding is
+// explanatory, never verification; opaque values stay explicitly unreadable.
+const issuedToken = (kind, raw) => {
+  const text = String(raw);
+  const parts = text.split(".");
+  const decode = (part) => {
+    try {
+      const value = JSON.parse(Buffer.from(part, "base64url").toString("utf8"));
+      return value && typeof value === "object" && !Array.isArray(value) ? value : null;
+    } catch { return null; }
+  };
+  // A made-up opaque value can contain two dots. Only a decodeable three-part
+  // compact JWT gets claims; everything else is explicitly opaque/unreadable.
+  const decoded = parts.length === 3 ? { header: decode(parts[0]), claims: decode(parts[1]) } : null;
+  const jwt = Boolean(decoded?.header && decoded?.claims);
+  return { kind, raw: text, ...(jwt ? decoded : {}), note: jwt ? "Issued by PingFederate for this demo. Decoded without verifying its signature." : "Issued by PingFederate for this demo. This raw opaque token is not a decodable JWT; no claims are invented." };
+};
+
+// Hostile upstream replies are withheld at their typed sources above. Never
+// global-scrub a serialized run: issued values belong only in the explicit
+// issuance fields and the subject/actor request headers.
+
 // ---- the run ---------------------------------------------------------------------------------------------------
 
 // Spec notes shown beside a frame: only specs the script's Sources table lists as read. Paraphrased, never quoted at length.
@@ -331,11 +354,11 @@ export async function runReal(cfg, { shape, refusal = false, deadlineMs = RUN_DE
     secrets.remember(idToken);
     return {
       state: "ok",
-      summary: "Signed in. PingFederate issued the subject token; the browser receives neither its value nor its claims.",
+      summary: "Signed in. PingFederate issued the subject ID token; its raw value and decoded claims are shown for this demo.",
       request: { method: "POST", url: `${publicUrl(cfg.issuer)}/as/authorization.oauth2 → /pf-ws/authn/flows → /as/token.oauth2`, params: [
         { name: "client_id", value: cfg.signin.client }, { name: "response_mode", value: "pi.flow" }, { name: "username", value: cfg.user.name }, { name: "password", value: "<not shown>" },
       ] },
-      response: { status: 200 }, token: { kind: "ID token", ...issued() }, spec: [],
+      response: { status: 200 }, token: issuedToken("ID token", idToken), spec: [],
     };
   });
 
@@ -347,13 +370,13 @@ export async function runReal(cfg, { shape, refusal = false, deadlineMs = RUN_DE
       method: "POST", url: `${publicUrl(cfg.issuer)}/as/token.oauth2`,
       params: [
         { name: "client authentication", value: `client_secret_basic as ${cfg.agentClient.id}` },
-        ...Object.entries(x.params).map(([name, value]) => ({ name, value: name === "subject_token" ? "<hidden>" : value })),
+        ...Object.entries(x.params).map(([name, value]) => ({ name, value })),
         { name: "actor_token", value: "not sent" },
       ],
     };
     if (!x.accessToken) return { state: "error", summary: `The PingFederate exchange refused (HTTP ${x.status}): ${x.code || "no error code"} (the upstream error text is withheld).`, request, response: { status: x.status, error: x.code }, spec: SPEC.exchange };
     access = x.accessToken;
-    return { state: "ok", summary: "Access token issued. The original value and its claims stay server-side and are not returned.", request, response: { status: x.status }, token: { kind: "access token", ...issued() }, note: shape === "actor" ? "This exchange is still without an actor_token. The actor token goes only to the gateway in X-Actor-Token; the gateway includes it in its own exchange." : undefined, spec: [...SPEC.exchange, ...SPEC.token] };
+    return { state: "ok", summary: "Subject access token issued. Its raw value and decoded claims are shown for this demo.", request, response: { status: x.status }, token: issuedToken("access token", access), note: shape === "actor" ? "This exchange is still without an actor_token. The actor token goes only to the gateway in X-Actor-Token; the gateway includes it in its own exchange." : undefined, spec: [...SPEC.exchange, ...SPEC.token] };
   });
 
   let actorToken = null;
@@ -377,8 +400,8 @@ export async function runReal(cfg, { shape, refusal = false, deadlineMs = RUN_DE
       }
       actorToken = grant.access_token;
       return {
-        state: "ok", summary: "Actor token issued by the same PingFederate client. Its original value and claims stay server-side and are not returned.",
-        request: publicRequest, response: { status: response.status }, token: { kind: "actor access token", ...issued() }, isActor: true,
+        state: "ok", summary: "Actor token issued by the same PingFederate client. Its distinct raw value and decoded claims are shown for this demo.",
+        request: publicRequest, response: { status: response.status }, token: issuedToken("actor access token", actorToken), isActor: true,
         note: "The actor is the agent's own client-credentials token; PingFederate validates it during the gateway's exchange, not the gateway. This is not a SPIRE workload identity.", spec: SPEC.actor,
       };
     });
@@ -389,8 +412,8 @@ export async function runReal(cfg, { shape, refusal = false, deadlineMs = RUN_DE
     const r = await rpc(door.url, access, "tools/list", {}, deadline, shownActor());
     const actor = shownActor();
     const request = { method: "POST", url: publicUrl(door.url), params: [
-      { name: "Authorization", value: "<hidden>" },
-      ...(actor ? [{ name: "X-Actor-Token", value: "<hidden>" }, { name: "X-Actor-Token-Type", value: "urn:ietf:params:oauth:token-type:access_token" }] : []),
+      { name: "Authorization", value: `Bearer ${access}` },
+      ...(actor ? [{ name: "X-Actor-Token", value: `Bearer ${actor}` }, { name: "X-Actor-Token-Type", value: "urn:ietf:params:oauth:token-type:access_token" }] : []),
       { name: "jsonrpc method", value: "tools/list" },
       ...(actor ? [{ name: "body", value: '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' }] : []),
     ] };
@@ -419,8 +442,8 @@ export async function runReal(cfg, { shape, refusal = false, deadlineMs = RUN_DE
       const r = await rpc(door.url, access, "tools/call", { name: door.tool, arguments: {} }, deadline, shownActor());
       const actor = shownActor();
       const request = { method: "POST", url: publicUrl(door.url), params: [
-        { name: "Authorization", value: "<hidden>" },
-        ...(actor ? [{ name: "X-Actor-Token", value: "<hidden>" }, { name: "X-Actor-Token-Type", value: "urn:ietf:params:oauth:token-type:access_token" }, { name: "body", value: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: door.tool, arguments: {} } }) }] : []),
+        { name: "Authorization", value: `Bearer ${access}` },
+        ...(actor ? [{ name: "X-Actor-Token", value: `Bearer ${actor}` }, { name: "X-Actor-Token-Type", value: "urn:ietf:params:oauth:token-type:access_token" }, { name: "body", value: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: door.tool, arguments: {} } }) }] : []),
         { name: "jsonrpc method", value: "tools/call" }, { name: "tool", value: door.tool },
       ] };
       if (r.status === 401 || r.status === 403) return { state: "refused", summary: `The gateway refused the call: HTTP ${r.status}.`, request, response: { status: r.status, challenge: publicChallenge(r.headers, door, secrets) }, spec: SPEC.refused };
@@ -450,8 +473,8 @@ export async function runReal(cfg, { shape, refusal = false, deadlineMs = RUN_DE
       const actor = shownActor(true);
       const r = await rpc(door.url, shape === "actor" ? access : MADE_UP_TOKEN, "tools/list", {}, deadline, actor);
       const request = { method: "POST", url: publicUrl(door.url), params: [
-        { name: "Authorization", value: "<hidden>" },
-        ...(actor ? [{ name: "X-Actor-Token", value: "<hidden>" }, { name: "X-Actor-Token-Type", value: "urn:ietf:params:oauth:token-type:access_token" }] : []),
+        { name: "Authorization", value: shape === "actor" ? `Bearer ${access}` : "<made-up credential>" },
+        ...(actor ? [{ name: "X-Actor-Token", value: "<made-up credential>" }, { name: "X-Actor-Token-Type", value: "urn:ietf:params:oauth:token-type:access_token" }] : []),
         { name: "jsonrpc method", value: "tools/list" },
       ] };
       const challenge = challengeOf(r.headers);
@@ -475,8 +498,8 @@ export async function runReal(cfg, { shape, refusal = false, deadlineMs = RUN_DE
 
   const ok = frames.every((f) => f.state === "ok" || (f.id === "refused" && f.state === "refused" && f.controlCompleted === true));
   const run = { shape, startedAt: new Date(started).toISOString(), at: new Date().toISOString(), ok, ms: Date.now() - started, frames, user: cfg.user.name };
-  // No whole-record replacement: a one-character token would corrupt ordinary
-  // text and CONTROL metadata. All upstream free text was excluded at its source;
-  // original values are represented only by fixed <hidden> markers above.
+  // Only the three explicit issuance fields and the two typed subject/actor
+  // request headers may carry raw credentials. Never scrub whole serialized text:
+  // that would corrupt single-character tokens and legitimate prose.
   return run;
 }

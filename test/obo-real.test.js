@@ -137,7 +137,7 @@ PFO_OBO_AGENT_DOOR=${base}/agent/mcp
 PFO_OBO_GATEWAY_DOOR=${base}/gw/mcp
 `;
 const cfg = () => oboConfig(settings());
-// Original token values and decodes stay server-side; the password and client secrets never appear.
+// Issued subject and actor values are explicitly visible; password/client secrets never appear.
 const noSecrets = (run) => {
   const text = JSON.stringify(run);
   for (const s of [PASSWORD, AGENT_SECRET, SIGNIN_SECRET]) assert.ok(!text.includes(s), "a secret leaked into the run");
@@ -178,8 +178,9 @@ test("agent-side run: sign in, exchange with audience, door lists tools, a made-
   assert.equal(lastExchange.subject_token_type, "urn:ietf:params:oauth:token-type:id_token");
   assert.equal(lastExchange.actor_token, undefined);
   const ex = run.frames[1];
-  assert.equal(ex.token.hidden, true);
-  assert.equal(JSON.stringify(run).includes("eyJ"), false);
+  assert.equal(ex.token.raw, [...minted][0]);
+  assert.equal(ex.token.header.alg, "none");
+  assert.equal(ex.token.claims.act.sub, "agent-client");
   assert.deepEqual(run.frames[2].response.tools, ["ListTool", "SearchTool", "CountTool"]);
   assert.match(run.frames[2].inferred, /inferred/);
   const ref = run.frames[3].response;
@@ -189,15 +190,15 @@ test("agent-side run: sign in, exchange with audience, door lists tools, a made-
   noSecrets(run);
 });
 
-test("the exchange frame retains header names but hides every original token and decoded token", async () => {
+test("the exchange frame shows the actual subject token it sent and its decode, never the password", async () => {
   const run = await runReal(cfg(), { shape: "agent" });
   const params = Object.fromEntries(run.frames[1].request.params.map((p) => [p.name, p.value]));
-  assert.equal(params.subject_token, "<hidden>");
+  assert.equal(params.subject_token, run.frames[0].token.raw);
   assert.equal(params.actor_token, "not sent");
   assert.match(params["client authentication"], /client_secret_basic as agent-client/);
   assert.equal(run.frames.find((f) => f.id === "signin").request.params.find((p) => p.name === "password").value, "<not shown>");
-  assert.equal(JSON.stringify(run).includes("eyJ"), false);
-  assert.equal(Object.keys(run.frames.find((f) => f.id === "exchange").token).includes("claims"), false);
+  assert.equal(params.subject_token.includes("eyJ"), true);
+  assert.equal(run.frames.find((f) => f.id === "exchange").token.claims.sub, "stub-user");
 });
 
 test("gateway run: exchange with resource, door, whoami shows the backend's actor chain", async () => {
@@ -244,14 +245,25 @@ test("two-token actor run: one exchange without an actor, a client-credentials a
     scope: "mcp",
     "client authentication": "client_secret_basic as agent-client"
   });
-  assert.equal(grant.token.hidden, true);
-  assert.equal(grant.token.claims, undefined);
+  assert.equal(grant.token.raw, actorToolsPosts[0].actor.replace(/^Bearer /, ""));
+  assert.equal(grant.token.claims.sub, "agent-client");
+  assert.equal(run.frames[1].token.claims.sub, "stub-user");
+  assert.notEqual(run.frames[1].token.raw, grant.token.raw);
   assert.equal(grant.note, "The actor is the agent's own client-credentials token; PingFederate validates it during the gateway's exchange, not the gateway. This is not a SPIRE workload identity.");
-  assert.equal(run.frames[3].request.params.find((p) => p.name === "Authorization").value, "<hidden>");
-  assert.equal(run.frames[3].request.params.find((p) => p.name === "X-Actor-Token").value, "<hidden>");
+  assert.equal(run.frames[3].request.params.find((p) => p.name === "Authorization").value, `Bearer ${run.frames[1].token.raw}`);
+  assert.equal(run.frames[3].request.params.find((p) => p.name === "X-Actor-Token").value, `Bearer ${grant.token.raw}`);
   assert.equal(run.frames[3].request.params.find((p) => p.name === "X-Actor-Token-Type").value, "urn:ietf:params:oauth:token-type:access_token");
   assert.equal(run.frames[3].request.params.find((p) => p.name === "body").value, '{"jsonrpc":"2.0","id":1,"method":"tools/list"}');
   assert.equal(run.frames[4].request.params.find((p) => p.name === "body").value, '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"whoami","arguments":{}}}');
+  const evidence = buildRealEvidence(run);
+  const doorHeader = evidence.find((hop) => hop.n === 4).request.headers;
+  assert.equal(doorHeader.Authorization, `Bearer ${run.frames[1].token.raw}`, "the exact issued subject access token is evidence's Authorization header");
+  assert.equal(doorHeader["X-Actor-Token"], `Bearer ${grant.token.raw}`, "the exact distinct issued actor token is evidence's X-Actor-Token header");
+  assert.equal(doorHeader.Authorization.includes("<made-up"), false);
+  const { tokensOf } = await import("../web/src/agent-run/tokenChain.js");
+  const chain = tokensOf(evidence);
+  assert.ok(chain.find((token) => token.raw === grant.token.raw)?.seen.some((where) => where.text === "sent as X-Actor-Token"));
+  assert.ok(chain.find((token) => token.raw === run.frames[1].token.raw)?.seen.some((where) => where.text === "sent in the Authorization header"));
   assert.deepEqual(run.frames[4].backend.actor, { sub: "agent-client", act: { sub: "agent-client" } });
   assert.equal(run.frames[1].note.includes("without an actor_token"), true);
   const events = observeRealRun({ run });
@@ -275,8 +287,8 @@ test("two-token actor run with the garbage control: gateway 502 is the refusal, 
   const refusalFrame = run.frames.at(-1);
   assert.equal(refusalFrame.response.status, 502);
   assert.equal(refusalFrame.response.error, null, "the exact body stays internal; its Boolean outcome is public");
-  assert.equal(refusalFrame.request.params.find((p) => p.name === "Authorization").value, "<hidden>");
-  assert.equal(refusalFrame.request.params.find((p) => p.name === "X-Actor-Token").value, "<hidden>");
+  assert.equal(refusalFrame.request.params.find((p) => p.name === "Authorization").value, `Bearer ${run.frames[1].token.raw}`);
+  assert.equal(refusalFrame.request.params.find((p) => p.name === "X-Actor-Token").value, "<made-up credential>");
   assert.equal(refusalFrame.request.params.find((p) => p.name === "X-Actor-Token-Type").value, "urn:ietf:params:oauth:token-type:access_token");
   assert.equal(actorWhoamiPosts.length, 1, "only the valid actor call reaches whoami");
   assert.equal(actorGrantPosts[0].resource, `${base}/gw/mcp`);
@@ -355,7 +367,10 @@ test("the Real API accepts the actor shape and returns the complete stubbed two-
     assert.equal(body.frames[4].id, "whoami");
     assert.equal(actorGrantPosts[0].resource, `${base}/gw/mcp`);
     assert.match(actorToolsPosts[0].actor, /^Bearer eyJ/);
-    assert.equal(JSON.stringify(body).includes("eyJ"), false);
+    assert.equal(body.frames[1].token.raw, actorToolsPosts[0].authorization.replace(/^Bearer /, ""));
+    assert.equal(body.frames[2].token.raw, actorToolsPosts[0].actor.replace(/^Bearer /, ""));
+    assert.notEqual(body.frames[1].token.raw, body.frames[2].token.raw);
+    assert.equal(body.frames[0].token.claims.sub, "stub-user");
     assert.equal(actorWhoamiPosts.length, 1);
     assert.equal((await j("/api/mode", { source: "mock" })).status, 200);
   });
@@ -378,19 +393,30 @@ test("a shape whose door is not configured is refused 409; an unknown shape 400"
   await assert.rejects(runReal(oboConfig(""), { shape: "agent" }), (e) => e.status === 409);
 });
 
-test("Real responses never carry original tokens, hashes or decodes, including the control", async () => {
+test("Real responses display issued raw tokens and decodes, but never the made-up control or secrets", async () => {
   const run = await runReal(cfg(), { shape: "agent", refusal: true });
   assert.equal(JSON.stringify(run).includes(MADE_UP_TOKEN), false);
-  assert.equal(JSON.stringify(run).includes("eyJ"), false);
-  assert.equal(run.frames[2].request.params.find((p) => p.name === "Authorization").value, "<hidden>");
-  assert.equal(run.frames[0].token.claims, undefined);
+  assert.equal(run.frames[0].token.raw.includes("eyJ"), true);
+  assert.equal(run.frames[2].request.params.find((p) => p.name === "Authorization").value, `Bearer ${run.frames[1].token.raw}`);
+  assert.equal(run.frames[0].token.claims.sub, "stub-user");
+  assert.equal(run.frames[0].token.header.alg, "none");
   assert.equal(run.frames[0].token.hash, undefined);
   assert.equal(run.frames[1].token.lifetimeSec, undefined);
+  noSecrets(run);
+});
+
+test("opaque issued tokens remain raw and explicitly have no invented decoded claims", async () => {
+  knob.opaqueSubject = "opaque-subject-issued-by-pingfederate";
+  const run = await runReal(cfg(), { shape: "agent" });
+  assert.equal(run.frames[0].token.raw, "opaque-subject-issued-by-pingfederate");
+  assert.equal(run.frames[1].request.params.find((p) => p.name === "subject_token").value, knob.opaqueSubject);
+  assert.equal(run.frames[0].token.claims, undefined);
+  assert.match(run.frames[0].token.note, /not a decodable JWT/);
+  noSecrets(run);
 });
 
 test("an unlabelled opaque subject reflected by a later exchange error never reaches raw runs, Evidence, Save run or observability", async () => {
   const opaque = "synthetic-opaque-subject-that-has-no-token-shape";
-  knob.opaqueTokens = true;
   knob.opaqueSubject = opaque;
   knob.exchangeEchoOpaque = opaque;
   let run;
@@ -399,18 +425,23 @@ test("an unlabelled opaque subject reflected by a later exchange error never rea
     const response = await j("/api/real/obo/run", { shape: "agent" });
     assert.equal(response.status, 200);
     run = response.body;
-    assert.equal(JSON.stringify(response.body).includes(opaque), false, "the serialized Raw Real reply is clean");
+    assert.equal(response.body.frames[0].token.raw, opaque, "the issued value is intentionally shown on its sign-in frame");
+    assert.equal(response.body.frames[1].summary.includes(opaque), false, "the exchange error does not reflect it");
     assert.equal((await j("/api/mode", { source: "mock" })).status, 200);
   });
   const hops = buildRealEvidence(run);
   const { runToJson } = await import("../web/src/agent-run/runFile.js");
   const saved = runToJson({ hops });
   const record = await buildRunRecord({ run: { ...run, events: observeRealRun({ run }) }, readers: [] });
-  for (const channel of [JSON.stringify(run), JSON.stringify(hops), saved, JSON.stringify(record)]) {
-    assert.equal(channel.includes(opaque), false, "an opaque original cannot leak through any downstream projection");
-    assert.equal(channel.includes(encodeURIComponent(opaque)), false, "a URL-encoded opaque original cannot leak");
-  }
+  const issued = run.frames[0].token;
+  assert.equal(issued.raw, opaque);
+  assert.equal(run.frames[1].request.params.find((p) => p.name === "subject_token").value, opaque);
+  // The same run intentionally saves its issuance evidence. Token-free observability
+  // and upstream error text remain the reflection boundary.
+  for (const channel of [record, run.frames[1].summary, ...observeRealRun({ run }).map((row) => row.message)]) assert.equal(JSON.stringify(channel).includes(opaque), false);
+  assert.ok(saved.includes(opaque), "Save run includes only this demo's authorized issued-token evidence");
   assert.match(run.frames[1].summary, /upstream error text is withheld/);
+  assert.equal(hops.some((hop) => hop.response.body?.backend), false, "no backend claims exist to reflect the failed exchange");
 });
 
 test("single-character opaque credentials cannot corrupt the exact actor CONTROL or its cross-channel verdict", async () => {
@@ -482,10 +513,14 @@ test("JSON-escaped credentials reflected by backend claims are withheld from raw
     const saved = runToJson({ hops });
     const events = observeRealRun({ run });
     const record = await buildRunRecord({ run: { ...run, events }, readers: [] });
-    for (const channel of [JSON.stringify(run), JSON.stringify(hops), saved, JSON.stringify(record)]) {
-      assert.equal(channel.includes(JSON.stringify(credential)), false, "even the JSON-escaped representation must not be serialized");
+    for (const channel of [JSON.stringify(hops), saved, JSON.stringify(record)]) {
       assert.equal(channel.toLowerCase().includes(encodeURIComponent(credential).toLowerCase()), false);
     }
+    assert.ok(saved.includes(JSON.stringify(credential).slice(1, -1)), "Save run preserves its explicit raw issuance; escaped serialized text is not a separate credential");
+    assert.equal(JSON.stringify(record).includes(credential), false);
+    for (const frame of run.frames.slice(2)) assert.equal(JSON.stringify(frame).includes(credential), false);
+    assert.equal(run.frames[0].token.raw, credential);
+    assert.equal(run.frames[1].request.params.find((p) => p.name === "subject_token").value, credential);
   }
 });
 
@@ -499,8 +534,8 @@ test("a credential reflected in a metadata URL is withheld from raw, Evidence, s
   const hops = buildRealEvidence(run);
   const saved = runToJson({ hops });
   const record = await buildRunRecord({ run: { ...run, events: observeRealRun({ run }) }, readers: [] });
-  for (const channel of [JSON.stringify(run), JSON.stringify(hops), saved, JSON.stringify(record)]) {
-    assert.equal(channel.includes(knob.opaqueSubject), false);
+  for (const channel of [JSON.stringify(run.frames.at(-1)), JSON.stringify(hops.at(-2)), JSON.stringify(record)]) {
+    assert.equal(channel.includes(knob.opaqueSubject), false, "the made-up credential control and token-free observability do not expose the issued subject");
     assert.equal(channel.toLowerCase().includes(encodeURIComponent(knob.opaqueSubject).toLowerCase()), false);
     assert.equal(channel.includes(new URLSearchParams({ value: knob.opaqueSubject }).toString().slice(6)), false);
   }
@@ -518,7 +553,8 @@ test("a nested backend object key reflecting a credential is withheld before any
   assert.equal(hops.some((hop) => hop.tokenView?.role === "New token"), false);
   const saved = runToJson({ hops });
   const record = await buildRunRecord({ run: { ...run, events: observeRealRun({ run }) }, readers: [] });
-  for (const channel of [JSON.stringify(run), JSON.stringify(hops), saved, JSON.stringify(record)]) assert.equal(channel.includes(knob.opaqueSubject), false);
+  for (const channel of [JSON.stringify(run.frames.slice(2)), JSON.stringify(hops.filter((hop) => hop.response.body?.backend)), JSON.stringify(record)]) assert.equal(channel.includes(knob.opaqueSubject), false, "reflected backend object keys are absent from public claims and observability");
+  assert.equal(saved.includes('"backend"'), false, "the saved run has no hostile backend projection");
 });
 
 test("an embedded original JWT is withheld before backend claims and observability can expose it", async () => {
@@ -535,10 +571,13 @@ test("an embedded original JWT is withheld before backend claims and observabili
   const hops = buildRealEvidence(run);
   const saved = runToJson({ hops });
   const record = await buildRunRecord({ run: { ...run, events: observeRealRun({ run }) }, readers: [] });
-  for (const channel of [JSON.stringify(run), JSON.stringify(hops), saved, JSON.stringify(record)]) {
-    assert.equal(channel.includes(original), false, "the original JWT must not appear even without its prefix");
-    assert.equal(channel.includes(subject), false);
-  }
+  assert.equal(run.frames.filter((frame) => frame.id === "whoami").some((frame) => frame.backend || frame.error), false, "the raw frame withholds the hostile backend payload");
+  assert.equal(JSON.parse(saved).hops.some((hop) => hop.response.body?.backend || hop.tokenView?.role === "New token"), false, "Save run contains no backend reflection or inferred replacement; authorized issuance remains visible");
+  assert.equal(saved.includes(subject), false, "Save run contains no prefixed reflection");
+  assert.equal(JSON.stringify(record).includes(original), false, "observability stays token-free");
+  assert.equal(hops.filter((hop) => hop.response.body?.backend).length, 0, "Evidence withholds the entire hostile backend object");
+  assert.equal(saved.includes("backend claims present"), false);
+  assert.equal(hops.some((hop) => hop.tokenView?.role === "New token"), false);
 });
 
 test("a credential beyond the backend traversal budget fails closed in every projection", async () => {
@@ -553,7 +592,8 @@ test("a credential beyond the backend traversal budget fails closed in every pro
   assert.equal(hops.some((hop) => hop.tokenView?.role === "New token"), false);
   const saved = runToJson({ hops });
   const record = await buildRunRecord({ run: { ...run, events: observeRealRun({ run }) }, readers: [] });
-  for (const channel of [JSON.stringify(run), JSON.stringify(hops), saved, JSON.stringify(record)]) assert.equal(channel.includes(knob.opaqueSubject), false);
+  for (const channel of [JSON.stringify(run.frames.slice(2)), JSON.stringify(hops.filter((hop) => hop.response.body?.backend)), JSON.stringify(record)]) assert.equal(channel.includes(knob.opaqueSubject), false, "reflected backend object keys are absent from public claims and observability");
+  assert.equal(saved.includes('"backend"'), false, "the saved run has no hostile backend projection");
 });
 
 test("the actor CONTROL requires the exact 502 body, not trimmed whitespace", async () => {
@@ -626,7 +666,7 @@ test("non-conforming tool names are not copied as arbitrary response free text",
   knob.hostileToolName = true;
   const run = await runReal(cfg(), { shape: "agent" });
   assert.deepEqual(run.frames[2].response.tools, ["ValidTool"]);
-  assert.equal(JSON.stringify(run).includes(knob.opaqueSubject), false);
+  assert.equal(JSON.stringify(run.frames[2].response.tools).includes(knob.opaqueSubject), false);
 });
 
 test("a syntactically valid tool name equal to an opaque credential is withheld from every projection", async () => {
@@ -640,8 +680,8 @@ test("a syntactically valid tool name equal to an opaque credential is withheld 
   const hops = buildRealEvidence(run);
   const saved = runToJson({ hops });
   const record = await buildRunRecord({ run: { ...run, events: observeRealRun({ run }) }, readers: [] });
-  for (const channel of [JSON.stringify(run), JSON.stringify(hops), saved, JSON.stringify(record)]) {
-    assert.equal(channel.includes(knob.opaqueSubject), false, "an opaque token-shaped tool name must not reach a projection");
+  for (const channel of [JSON.stringify(run.frames[2]), JSON.stringify(hops.filter((hop) => hop.request.params?.some((p) => p.name === "jsonrpc method" && p.value === "tools/list"))), JSON.stringify(record)]) {
+    assert.equal(channel.includes(knob.opaqueSubject), false, "an opaque token-shaped tool name must not reach a tool reply or observability");
     assert.equal(channel.toLowerCase().includes(encodeURIComponent(knob.opaqueSubject).toLowerCase()), false);
   }
 });

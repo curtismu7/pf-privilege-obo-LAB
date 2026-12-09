@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { render, screen, fireEvent, waitFor, cleanup, act } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, cleanup, act, within } from "@testing-library/react";
 import React from "react";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -10,6 +10,8 @@ import { outcomeOf } from "../web/src/RealRunRecord.jsx";
 import { graphWithRunHops } from "../web/src/agent-run/TopologyView.jsx";
 import { stepsOf } from "../web/src/agent-run/flowSteps.js";
 import { runToJson } from "../web/src/agent-run/runFile.js";
+// Both shells remain mounted; interact with the one that is visible in the browser.
+const activeShell = () => within(document.querySelector(".agent-lab-root > div:not([hidden])"));
 // Vite turns import.meta.url into a browser URL; the real server projection reads its catalog only for optional validation.
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal();
@@ -50,18 +52,19 @@ describe("Real Evidence secrecy and inferred backend token", () => {
     render(<AgentEvidence catalog={{ scenarios }} source="real" />);
     fireEvent.change(screen.getByRole("combobox", { name: "All prompts" }), { target: { value: `real-${shape}` } });
   };
-  it("gateway has exactly one backend-only New-token card; Save run cannot serialize original tokens or decodes", async () => {
+  it("gateway has exactly one backend-only New-token card; Save run withholds unsupported legacy token fields", async () => {
     const run = realRun("gateway");
     setup("gateway", run);
     await screen.findByText(/New token \(backend claims only\)/);
     expect(screen.getByTestId("verdict-banner")).toHaveTextContent("ALLOWED");
     fireEvent.click(screen.getByTestId("evtab-tokens"));
     await waitFor(() => expect(screen.getAllByTestId(/^token-card-/)).toHaveLength(1));
-    expect(screen.getByTestId("token-card-1")).toHaveTextContent("New token");
-    expect(screen.getByTestId("token-card-1")).toHaveTextContent("lab never held the new token");
+    expect(screen.getByTestId("token-card-1")).toHaveTextContent("Access token");
+    fireEvent.click(screen.getByTestId("token-card-1"));
+    expect(screen.getByTestId("token-card-1")).toHaveTextContent("step 3 returned as claims");
     expect(screen.queryByText("original-subject")).toBeNull();
-    expect(screen.getByTestId("token-card-1")).toHaveTextContent("Token lifetime not reported");
-    expect(screen.getByTestId("tokens-detail")).not.toHaveTextContent("decoded header");
+    expect(screen.getByTestId("token-card-1")).toHaveTextContent("no expiry claim");
+    expect(screen.getByTestId("tokens-detail")).toHaveTextContent("decoded header and claims are below");
     fireEvent.click(screen.getByTestId("tokens-claims-raw"));
     expect(screen.getByTestId("tokens-claims-box")).toHaveAttribute("data-view", "raw");
     const saved = runToJson({ turns: [], hops: run.evidenceHops });
@@ -121,7 +124,7 @@ describe("Real Evidence secrecy and inferred backend token", () => {
     expect(row).not.toHaveTextContent("CONTROL completed");
   });
 
-  it("two-token runs get one New token; Agent-side none; diagrams name inferred hops and a CONTROL is not a hold", async () => {
+  it("two-token runs get one New token plus issued tokens; Agent-side has no replacement; diagrams name inferred hops", async () => {
     for (const shape of ["actor", "agent"]) {
       const run = realRun(shape);
       cleanup(); setup(shape, run);
@@ -131,8 +134,11 @@ describe("Real Evidence secrecy and inferred backend token", () => {
       expect(screen.getByTestId("now-line")).toHaveTextContent("Run completed.");
       expect(screen.getByTestId("now-line")).not.toHaveTextContent("including its deliberate CONTROL refusal");
       fireEvent.click(screen.getByTestId("evtab-tokens"));
-      expect(screen.queryAllByTestId(/^token-card-/)).toHaveLength(shape === "actor" ? 1 : 0);
-      if (shape === "agent") await waitFor(() => expect(screen.getByTestId("tokens-empty")).toHaveTextContent("no new token comes from the gateway"));
+      expect(screen.queryAllByTestId(/^token-card-/)).toHaveLength(1);
+      if (shape === "agent") {
+        expect(screen.getByTestId("token-card-1")).toHaveTextContent("Access token");
+        expect(screen.queryByText(/New token \(backend claims only\)/)).toBeNull();
+      }
     }
     const run = realRun("gateway");
     cleanup(); setup("gateway", run);
@@ -150,7 +156,12 @@ describe("Real Evidence secrecy and inferred backend token", () => {
   });
 });
 
-beforeEach(() => { localStorage.clear(); });
+beforeEach(() => {
+  localStorage.clear();
+  sessionStorage.clear();
+  // This suite covers the Details surface; the separate conversion suite covers the Console landing.
+  sessionStorage.setItem("agentRun.console:pf-privilege-obo", JSON.stringify("details"));
+});
 afterEach(() => cleanup());
 
 it("loads the shared agent-run layout stylesheet instead of relying on test transforms", async () => {
@@ -214,7 +225,7 @@ describe("Agent + Evidence deterministic landing", () => {
     api();
     render(<App />);
     await screen.findByTestId("wtt-select");
-    fireEvent.click(screen.getByTestId("menu-button"));
+    fireEvent.click(activeShell().getByTestId("menu-button"));
     await screen.findByTestId("sheet-reset");
     const heard = vi.fn();
     window.addEventListener("lab:top-menu-reset", heard);
@@ -227,12 +238,12 @@ describe("Agent + Evidence deterministic landing", () => {
     const calls = api();
     render(<App />);
     await screen.findByTestId("wtt-select");
-    fireEvent.click(screen.getByTestId("tab-teaching"));
+    fireEvent.click(activeShell().getByTestId("nav-teaching"));
     await screen.findByTestId("flow-sim");
     expect(screen.queryByTestId("turn")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "OBO happy path (read tier)" }));
     await waitFor(() => expect(screen.getByTestId("run-result").textContent).toContain("HTTP 200"), { timeout: 6000 });
-    fireEvent.click(screen.getByTestId("reset"));
+    fireEvent.click(activeShell().getByTestId("reset"));
     await waitFor(() => expect(screen.queryByTestId("run-result")).toBeNull());
     expect(calls.filter((c) => c.path === "/api/reset")).toHaveLength(1);
     expect(screen.queryByTestId("turn")).toBeNull();
@@ -247,13 +258,13 @@ describe("Agent + Evidence deterministic landing", () => {
       : reply(path, opts);
     render(<App />);
     await screen.findByTestId("wtt-select");
-    fireEvent.click(screen.getByTestId("tab-teaching"));
+    fireEvent.click(activeShell().getByTestId("nav-teaching"));
     await screen.findByTestId("flow-sim");
     expect(screen.queryByTestId("turn")).toBeNull();
-    fireEvent.change(screen.getByLabelText("Speed"), { target: { value: "4" } });
+    fireEvent.change(document.querySelector(".agent-lab-root > div:not([hidden]) select#speed"), { target: { value: "4" } });
     fireEvent.click(screen.getByRole("button", { name: "OBO happy path (read tier)" }));
     await waitFor(() => expect(respond).toBeTypeOf("function"));
-    fireEvent.click(screen.getByTestId("reset"));
+    fireEvent.click(activeShell().getByTestId("reset"));
     await waitFor(() => expect(screen.getByRole("button", { name: "Reset", exact: true }).disabled).toBe(false));
     expect(screen.getByRole("button", { name: "Simulate" }).disabled).toBe(true); // Reset clears the selected scenario.
     expect(calls.filter((c) => c.path === "/api/reset")).toHaveLength(1);
@@ -266,10 +277,10 @@ describe("Agent + Evidence deterministic landing", () => {
     api();
     render(<App />);
     await screen.findByTestId("wtt-select");
-    fireEvent.click(screen.getByTestId("tab-real-frames"));
+    fireEvent.click(activeShell().getByTestId("nav-real"));
     expect(screen.getByText(/The agent trades the person's ID token/)).toBeTruthy();
-    fireEvent.click(screen.getByTestId("tab-agent"));
-    fireEvent.click(screen.getByRole("button", { name: "Story" }));
+    fireEvent.click(activeShell().getByTestId("nav-agent"));
+    fireEvent.click(activeShell().getByTestId("story-toggle-story"));
     await screen.findByTestId("story-bar");
     await waitFor(() => expect(document.querySelector('main[aria-label="Agent and Evidence"]')).toBeTruthy());
     expect(document.querySelector('main[aria-label="Agent and Evidence"]').hidden).toBe(false);
@@ -283,8 +294,8 @@ describe("Agent + Evidence deterministic landing", () => {
     fireEvent.change(screen.getByRole("combobox", { name: "All prompts" }), { target: { value: "mock-happy-read" } });
     await screen.findByText(/OBO happy path \(read tier\).*finished/i);
     await waitFor(() => expect(calls.some((c) => String(c.path).includes("/api/run-observability?runId=r1"))).toBe(true));
-    fireEvent.click(screen.getByTestId("tab-teaching"));
-    fireEvent.click(screen.getByTestId("reset"));
+    fireEvent.click(activeShell().getByTestId("nav-teaching"));
+    fireEvent.click(activeShell().getByTestId("reset"));
     await waitFor(() => expect(screen.getByTestId("evidence-starter")).toBeTruthy());
     expect(calls.filter((c) => c.path === "/api/reset")).toHaveLength(1);
     await waitFor(() => expect(calls.filter((c) => String(c.path).startsWith("/api/run-observability") && !String(c.path).includes("runId=")).length).toBeGreaterThan(0));
@@ -294,11 +305,11 @@ describe("Agent + Evidence deterministic landing", () => {
     api();
     render(<App />);
     await screen.findByTestId("wtt-select");
-    fireEvent.click(screen.getByTestId("tab-teaching"));
+    fireEvent.click(activeShell().getByTestId("nav-teaching"));
     await screen.findByTestId("flow-sim");
     fireEvent.change(screen.getByTestId("wtt-select"), { target: { value: "mock-happy-read" } });
     await screen.findByText(/OBO happy path \(read tier\).*finished/i);
-    await waitFor(() => expect(screen.getByTestId("tab-agent").getAttribute("aria-current")).toBe("page"));
+    await waitFor(() => expect(activeShell().getByTestId("nav-agent").getAttribute("aria-current")).toBe("page"));
     expect(screen.getByTestId("evidence-count").textContent).toBe("1 of 1 hops");
   });
 

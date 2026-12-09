@@ -1,6 +1,6 @@
 # PingFederate OBO Console and two-token evidence spec
 
-**Status:** agreed, implementing. **Owner:** curtismu7. **Tier:** 2.
+**Status:** implemented and locally verified; independent exact-diff review pending; live Real remains owner-run. **Owner:** curtismu7. **Tier:** 2.
 
 ## Goal
 Complete this demo's shared-UI conversion: the standard Console is the landing view and Show details opens the existing complete Agent + Evidence view on the same run. Re-establish the owner's newer explicit demo requirement that the existing Real Two Tokens flow displays the separate PingFederate-issued subject and actor tokens, raw and decoded.

@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import ShellBar from "../top-menu/ShellBar.jsx";
 import AgentRunLayout from "./AgentRunLayout";
@@ -6,6 +6,8 @@ import ConsumerStarter from "./ConsumerStarter";
 import SiteHome, { promptSet } from "./SiteHome";
 import useStartView from "./useStartView";
 import ViewSwitch from "./ViewSwitch";
+import { AgentSlotProvider as SlotAttachProvider, AgentSlot } from "./AgentSlot";
+export { AgentSlotProvider, AgentSlot } from "./AgentSlot";
 import { ConsumerViewContext, SKIN } from "./consumerView";
 import useAutoStory from "../story/useAutoStory.js";
 import "./consumer.css";
@@ -33,13 +35,6 @@ import "./consumer.css";
 //
 // The agent is mounted ONCE, at a fixed place in this tree, and portalled into whichever view is on screen (the AgentColumn trick), so switching views
 // never re-mounts it: the conversation, a draft, the steps choice and the run all stay. The words of the switch live here.
-const SlotAttach = createContext(null);
-export function AgentSlot() {
-  const put = useContext(SlotAttach);
-  const attach = useCallback((el) => { if (el && put) put(el); }, [put]);
-  return <div className="ca-slot" ref={attach} data-testid="ca-agent-slot" />;
-}
-
 export default function ConsumerViews({ labId, site = {}, user, prompts = [], busy = false, onAsk, shellBar = {}, agent, layoutProps = {}, details, overlays = null, greeting, story = null }) {
   const [view, setView] = useStartView(labId);
   const back = useRef(view === "full" ? "full" : "site"); // the consumer look the visitor left for the details page
@@ -103,13 +98,13 @@ export default function ConsumerViews({ labId, site = {}, user, prompts = [], bu
   const evidence = view === "details" ? layoutProps.evidence : null;
   return (
     <ConsumerViewContext.Provider value={ctx}>
-      <SlotAttach.Provider value={put}>
+      <SlotAttachProvider value={put}>
       <ShellBar {...shellBar} nav={nav} extra={extra} demoStory={story ? auto.demoStory : shellBar.demoStory} />
       <div className="ca-view" data-ca-view={view} key={view}>{page}</div>
       {host && createPortal(<AgentRunLayout {...layoutProps} labId={layoutProps.labId ?? labId} agent={agent} evidence={evidence} />, host)}
       {overlays}
       {auto.bar}
-      </SlotAttach.Provider>
+      </SlotAttachProvider>
     </ConsumerViewContext.Provider>
   );
 }

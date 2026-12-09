@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Verify the shared kits vendored for the Agent + Evidence phase 1 landing.
-// Pinned canonical: curtismu7/AI-DEMO-Standalone@1f25513c1e10b7a0c77e18b902f423e9376ff082.
+// Verify the shared kits vendored for the Console + Agent/Evidence standard.
+// Pinned canonical: curtismu7/AI-DEMO-Standalone@7ef5533a29f9798fa8d3698edda88f6a36294c36.
 // KIT_PIN_SOURCE may point at a checkout of that commit; CI otherwise reads its raw public files.
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const pin = '1f25513c1e10b7a0c77e18b902f423e9376ff082';
+const pin = '7ef5533a29f9798fa8d3698edda88f6a36294c36';
 const source = process.env.KIT_PIN_SOURCE;
 const raw = `https://raw.githubusercontent.com/curtismu7/AI-DEMO-Standalone/${pin}/`;
 const kits = [
@@ -25,7 +25,12 @@ const failures = [];
 const sha = (data) => createHash('sha256').update(data).digest('hex');
 const local = (rel) => readFileSync(join(root, rel));
 async function pinned(file) {
-  if (source) return readFileSync(join(source, 'shared', file));
+  if (source) {
+    const { execFileSync } = await import('node:child_process');
+    const actual = execFileSync('git', ['-C', source, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+    if (actual !== pin) throw new Error(`KIT_PIN_SOURCE is ${actual}, not the pinned ${pin}; use git -C <canonical> worktree add <path> ${pin}`);
+    return readFileSync(join(source, 'shared', file));
+  }
   const response = await fetch(`${raw}shared/${file}`);
   if (!response.ok) throw new Error(`${response.status} ${file}`);
   return Buffer.from(await response.arrayBuffer());
@@ -62,7 +67,7 @@ for (const [kit, target, manifest, nested = [], unpinned = {}] of kits) {
     try { files = readdirSync(join(root, where), { withFileTypes: true }); } catch { failures.push(`${where}: missing`); continue; }
     for (const file of files) if (file.isFile()) {
       const rel = dir ? `${dir}/${file.name}` : file.name;
-      const separatelyPinned = nested.includes(rel) || rel === manifest || (kit === 'top-menu' && rel === 'top-menu.css.sha256') || documentation.has(rel)
+      const separatelyPinned = nested.includes(rel) || rel === manifest || documentation.has(rel)
         || (kit === 'top-menu' && (rel === 'page-scroll-cursor.svg' || rel === 'pageScroll.test.jsx')) || rel in unpinned;
       if (!entries.has(rel) && !separatelyPinned) failures.push(`${where}/${file.name}: not pinned`);
     }
@@ -70,3 +75,9 @@ for (const [kit, target, manifest, nested = [], unpinned = {}] of kits) {
 }
 if (failures.length) { console.error(failures.join('\n')); process.exit(1); }
 console.log('new kit pins ok: agent-run, evidence, diagram-kit (+ animation/controls), top-menu, error-boundary, hop-detail');
+
+// ConsoleViews.test.jsx's final byte-identity test reads a monorepo shared/
+// sibling. The checks above are its standalone equivalent: every Console source
+// and manifest is compared with the canonical commit. Run all 75 shared tests,
+// including that monorepo wiring test, from a temporary <root>/lab/web copy with
+// <root>/shared at the canonical commit; no lab file is edited to fit its path.

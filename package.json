@@ -10,7 +10,7 @@
     "dev": "vite",
     "test": "npm run test:server && npm run test:web && npm run test:repo",
     "test:server": "node --test --test-reporter=spec test/*.test.js && node scripts/test-hop-detail.mjs",
-    "test:web": "cd web && vitest run",
+    "test:web": "cd web && vitest run --exclude src/agent-run/ConsoleViews.test.jsx && cd .. && node scripts/test-console-kit.mjs",
     "test:pins": "node scripts/story-checkPin.mjs . && node scripts/run-observability-checkPin.mjs . && node scripts/check-new-kit-pins.mjs",
     "test:repo": "node scripts/repo-checks.mjs",
     "doctor": "node scripts/doctor.mjs",

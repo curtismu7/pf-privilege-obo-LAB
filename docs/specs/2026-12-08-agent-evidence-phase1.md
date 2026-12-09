@@ -1,6 +1,6 @@
 # PingFederate OBO Agent + Evidence phase 1 spec
 
-**Status:** verified implementation, with Console waiting for the shared kit and live Real verification still owner-run; 2026-12-08. **Owner:** curtismu7. **Tier:** 2.
+**Status:** verified phase-1 implementation; Console and live-token requirements are superseded by `2026-12-08-console-and-two-token-evidence.md`; live Real verification remains owner-run. **Owner:** curtismu7. **Tier:** 2.
 
 ## Goal
 Move the PingFederate → Privilege OBO demo to the shared Agent case beside the shared five-view Evidence column. A deterministic prompt selects the exact existing flow, in Mock or Real, without a model or new credential.

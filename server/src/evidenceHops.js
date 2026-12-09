@@ -12,8 +12,11 @@ const STATUS_BODY = {
   403: { error: "forbidden" },
 };
 
+// Real evidence is a separate boundary from the raw frame response. It carries
+// only the issued-token fields explicitly projected below, never arbitrary token-shaped text.
 const redactRealText = (value) => typeof value === "string"
-  // An opaque bearer token is not a JWT and has no key in free prose.
+  // Error and explanatory prose never carries a token, including an embedded
+  // JWT or an opaque bearer value. Typed issued-token fields bypass this text redactor.
   ? redact(value.replace(/\b(Bearer|DPoP)\s+[^\s,;]+/gi, "$1 [redacted]"), "", "redact")
   : value;
 
@@ -95,22 +98,62 @@ export function buildMockEvidence(run, { validate = false } = {}) {
 }
 
 const realVerdict = (frame) => frame.state === "skipped" ? "skip" : frame.state === "refused" ? "deny" : frame.state === "error" ? "error" : "ok";
-const hiddenParams = new Set(["subject_token", "actor_token", "access_token", "id_token", "authorization", "x-actor-token", "dpop", "assertion", "client_assertion", "client_authentication"]);
-const secretParameter = (name) => /authorization|cookie|secret|password|passwd|apikey|privatekey|accesskey|codeverifier|clientassertion/i.test(String(name).replace(/[^A-Za-z0-9]/g, ""));
-// Evidence is its own boundary, including for a legacy or hostile fixture.
-// Keep only the fields this lab's frame contract uses, and recognize a secret by
-// the sibling parameter name rather than expecting the shared redactor to infer it.
-function safeRealRequest(request = {}) {
+const hiddenParams = new Set(["dpop", "assertion", "client_assertion", "client_authentication"]);
+const secretParameter = (name) => /authorization|cookie|secret|password|passwd|apikey|privatekey|accesskey|codeverifier|clientassertion|xactortoken|subjecttoken|actortoken|accesstoken|idtoken/i.test(String(name).replace(/[^A-Za-z0-9]/g, ""));
+const publicRealText = (value) => redactRealText(value);
+// Evidence is its own boundary. Raw credentials are copied only after matching
+// the exact value this run issued, never merely because a parameter is named a
+// token. Legacy fixtures and arbitrary upstream-looking values therefore fail closed.
+function safeRealRequest(request = {}, run) {
   const out = {};
-  if (typeof request.method === "string") out.method = redactRealText(request.method);
-  if (typeof request.url === "string") out.url = redactRealText(request.url);
-  if (Array.isArray(request.params)) out.params = request.params.map((p) => ({
-    name: redactRealText(String(p?.name ?? "")),
-    value: hiddenParams.has(String(p?.name).toLowerCase()) || secretParameter(p?.name) ? "<hidden>" : redactRealText(p?.value == null ? "" : String(p.value)),
-  }));
-  if (request.headers) out.headers = Object.fromEntries(Object.entries(request.headers).map(([key, value]) => [redactRealText(key), hiddenParams.has(key.toLowerCase()) || secretParameter(key) ? "<hidden>" : redactRealText(value)]));
+  if (typeof request.method === "string") out.method = publicRealText(request.method);
+  if (typeof request.url === "string") out.url = publicRealText(request.url);
+  const authorized = new Map();
+  const signin = run.frames?.find((frame) => frame.id === "signin");
+  const exchange = run.frames?.find((frame) => frame.id === "exchange");
+  const actorGrant = run.frames?.find((frame) => frame.id === "actor-grant");
+  if (exchange) authorized.set("subject_token", signin?.token?.raw ?? null);
+  if (["agent", "gateway"].includes(run.shape)) {
+    const door = run.frames?.find((frame) => frame.id === "door" && ["ok", "refused", "error"].includes(frame.state));
+    if (door) authorized.set("authorization", exchange?.token?.raw ? `Bearer ${exchange.token.raw}` : null);
+  }
+  const frame = run.frames?.[0]; // buildRealEvidence passes the current frame first.
+  if (run.shape === "actor" && frame?.id === "refused") {
+    if (exchange?.token?.raw) authorized.set("authorization", `Bearer ${exchange.token.raw}`);
+    authorized.set("x-actor-token", "<made-up credential>");
+  } else if (run.shape === "actor" && ["door", "whoami"].includes(frame?.id) && ["ok", "refused", "error"].includes(frame.state)) {
+    if (exchange?.token?.raw) authorized.set("authorization", `Bearer ${exchange.token.raw}`);
+    if (actorGrant?.token?.raw) authorized.set("x-actor-token", `Bearer ${actorGrant.token.raw}`);
+  }
+  const value = (name, raw) => {
+    const key = String(name).toLowerCase();
+    if (authorized.has(key)) return authorized.get(key) === raw ? raw : "<hidden>";
+    return hiddenParams.has(key) || secretParameter(name) ? "<hidden>" : publicRealText(raw == null ? "" : String(raw));
+  };
+  const params = [];
+  const headers = {};
+  for (const param of request.params || []) {
+    const name = publicRealText(String(param?.name ?? ""));
+    // These actual HTTP headers take the shared decoder's headers path. Keep
+    // them out of its generic form list, which cannot preserve their meaning.
+    if (["authorization", "x-actor-token", "x-actor-token-type"].includes(name.toLowerCase())) headers[name] = value(name, param?.value);
+    else params.push({ name, value: value(name, param?.value) });
+  }
+  if (params.length) out.params = params;
+  for (const [key, raw] of Object.entries(request.headers || {})) headers[publicRealText(key)] = value(key, raw);
+  if (Object.keys(headers).length) out.headers = headers;
   return out;
 }
+
+const safeIssuedToken = (frame) => {
+  const token = frame.token;
+  if (frame.state !== "ok" || !token || typeof token.raw !== "string" || !token.raw) return null;
+  if (!token.header && !token.claims) return { raw: token.raw, header: null, claims: null };
+  // The shape is produced only by oboReal's decoder. Never copy a token-looking
+  // value with incomplete or non-object decode fields into a new evidence card.
+  if (!token.header || !token.claims || typeof token.header !== "object" || Array.isArray(token.header) || typeof token.claims !== "object" || Array.isArray(token.claims)) return null;
+  return { raw: token.raw, header: token.header, claims: token.claims };
+};
 
 function safeRealResponse(response = {}) {
   const out = {};
@@ -123,7 +166,7 @@ function safeRealResponse(response = {}) {
     if (typeof response.challenge.scheme === "string") challenge.scheme = redactRealText(response.challenge.scheme);
     const params = {};
     for (const [name, value] of Object.entries(response.challenge.params || {})) params[redactRealText(name)] = redactRealText(value);
-    challenge.params = params;
+    if (Object.keys(params).length) challenge.params = params;
     out.challenge = challenge;
   }
   return out;
@@ -137,8 +180,13 @@ export function buildRealEvidence(run, { validate = false } = {}) {
     const controlCompleted = Boolean(control && frame.state === "refused" && frame.controlCompleted === true);
     const basis = verdict === "skip" ? "not run" : control ? "control reply observed" : frame.id === "whoami" ? "backend whoami reply observed; no token decode" : "reply observed";
     const response = safeRealResponse(frame.response);
-    // Deliberately do not copy an original token object, even a legacy raw one.
     if (frame.backend) response.body = { backend: frame.backend };
+    if (frame.token?.hidden) delete response.body; // a legacy fixture must not smuggle token-shaped text into the projection
+    // Parameter names tell the shared decoder the role; the browser decodes the exact raw value.
+    const tokenKey = frame.id === "signin" ? "subject_token" : frame.id === "exchange" ? "access_token" : frame.id === "actor-grant" ? "actor_token" : null;
+    const issued = tokenKey ? safeIssuedToken(frame) : null;
+    if (issued) response.body = { [tokenKey]: issued.raw };
+    else if (tokenKey) response.body = { issuance: "no raw issued token was projected" };
     const kind = frame.id === "signin" ? "sign-in" : frame.id === "exchange" ? "token-exchange" : frame.id === "actor-grant" ? "actor-token" : frame.id === "whoami" ? "tool-call" : "tools-list";
     const controlNote = verdict === "skip" ? "CONTROL NOT RUN: an earlier step did not complete; no control request or refusal occurred." : controlCompleted
       ? `CONTROL: ${run.shape === "actor" ? "the made-up actor was deliberately refused during the gateway exchange; this control did not call whoami again." : "the made-up credential was deliberately refused."}`
@@ -150,7 +198,7 @@ export function buildRealEvidence(run, { validate = false } = {}) {
       verdict: control && controlCompleted ? "ok" : verdict, control, basis, note,
       fact: controlCompleted ? "control completed" : undefined,
       title: control ? verdict === "skip" ? "CONTROL not run: no made-up credential was sent" : controlCompleted ? `CONTROL: ${run.shape === "actor" ? "made-up actor refused; whoami not called" : "made-up credential refused"}` : "CONTROL: unexpected refusal; expected exchange control not completed" : undefined,
-      request: safeRealRequest(frame.request), response,
+      request: safeRealRequest(frame.request, { ...run, frames: [frame, ...(run.frames || [])] }), response,
     });
     if (run.shape !== "agent" && frame.id === "whoami" && frame.state === "ok" && frame.backend) {
       // Only backend-reported claims, never a newly decoded token or a lab-held value.
@@ -163,12 +211,14 @@ export function buildRealEvidence(run, { validate = false } = {}) {
   }
   if (run.shape === "agent") raw.push({ kind: "token-exchange", from: "privilege", to: "mcp", verdict: "skip", basis: "not run: Pass Agent Token mints no replacement", note: "Pass Agent Token: no new token comes from the gateway, so there is no additional token card or replacement-token/backend hop.", title: "No new token from the gateway", request: {}, response: {} });
   const hops = raw.map((hop, n) => {
-    const out = finish({ ...hop, n: n + 1 }, { mock: false });
+    // All request/response fields have already passed the explicit issued-value
+    // boundary above. Preserve only those values; this is not a global raw bypass.
+    const out = finish({ ...hop, n: n + 1 }, { mock: false, tokens: "raw" });
     if (hop.title) out.title = hop.title;
     if (hop.tokenView) out.tokenView = hop.tokenView;
     if (hop.control) out.control = true;
     if (validate) {
-      const problems = validateHop(out, catalog, { tokens: "redact" });
+      const problems = validateHop(out, catalog, { tokens: "raw" });
       if (problems.length) throw new Error(`Real Evidence projection: ${problems.join("; ")}`);
     }
     return out;

@@ -6,7 +6,8 @@ import EvidenceColumn from "./agent-run/EvidenceColumn.jsx";
 import useRevealedHops from "./agent-run/useRevealedHops.js";
 import useChatResume from "./agent-run/useChatResume.js";
 import { nowOf } from "./agent-run/nowLine.js";
-import RealTokensView from "./RealTokensView.jsx";
+import ConsoleViews from "./agent-run/ConsoleViews.jsx";
+import ShellBar from "./top-menu/ShellBar.jsx";
 import Json from "./components/JsonPane.jsx";
 import { governanceOf } from "./agent-run/governance.js";
 import { matchPrompt, promptsFor } from "./promptRouter.js";
@@ -33,12 +34,13 @@ const completedTurn = (turn, body, hops, selected) => ({
   governance: governanceOf(hops),
 });
 
-export default function AgentEvidence({ catalog, source = "mock", onRan, onReset, onActivate }) {
+export default function AgentEvidence({ catalog = { scenarios: [] }, source = "mock", onRan, onReset, onActivate, shellBar = {}, detailsFooter = null, hidden = false, children = null }) {
   const [turns, setTurns] = useState([]);
   const [current, setCurrent] = useState(null);
   const [busy, setBusy] = useState(false);
   const [selected, setSelected] = useState(null);
   const [generation, setGeneration] = useState(0);
+  const [draft, setDraft] = useState("");
   // The same logical run goes from a pending zero-hop state to its completed
   // evidence. Key that transition so the shared hook reveals the finished hops;
   // EvidenceColumn keeps current.id for its diagram-position persistence.
@@ -51,9 +53,12 @@ export default function AgentEvidence({ catalog, source = "mock", onRan, onReset
   const runGeneration = useRef(0);
   const restoredRef = useRef(null);
 
-  useChatResume({ labId: LAB, turns, setTurns, mode: source, modeKnown: true, rebuild: (turn) => {
+  // The shared hook decides once, on its first known mode. App resolves /api/info
+  // before /api/catalog, so wait for that catalog too or a restored Mock turn has
+  // no route and never rebuilds its Evidence (Real is still never rebuilt).
+  useChatResume({ labId: LAB, turns, setTurns, mode: source, modeKnown: Boolean(catalog), rebuild: (turn) => {
     if (turn.hops?.length) return;
-    const prompt = promptsRef.current.find((p) => p.scenario?.id === turn.ucId || p.shape === turn.ucId);
+    const prompt = promptsRef.current.find((p) => p.scenario?.id === turn.ucId || (turn.shape && p.shape === turn.ucId));
     if (prompt) {
       restoredRef.current = turn;
       queueMicrotask(() => submitRef.current?.(prompt, true));
@@ -68,6 +73,7 @@ export default function AgentEvidence({ catalog, source = "mock", onRan, onReset
     setCurrent(null);
     setSelected(null);
     setTurns([]);
+    setDraft("");
     restoredRef.current = null;
     activeRef.current = null;
     runGeneration.current += 1;
@@ -83,6 +89,7 @@ export default function AgentEvidence({ catalog, source = "mock", onRan, onReset
     setCurrent(null);
     setSelected(null);
     setTurns([]);
+    setDraft("");
     setGeneration((v) => v + 1);
   };
   useEffect(() => {
@@ -162,7 +169,9 @@ export default function AgentEvidence({ catalog, source = "mock", onRan, onReset
       setTurns((ts) => [...ts, { id: `note-${Date.now()}`, you: text, status: "note", text: "Pick a scenario from All prompts. I run only the exact flows listed there; nothing was started." }]);
       return;
     }
-    const prompt = prompts.find((p) => p.scenario?.id === route.scenario?.id || p.shape === route.shape);
+    const prompt = route.kind === "mock"
+      ? prompts.find((p) => p.scenario?.id === route.scenario.id)
+      : prompts.find((p) => p.shape === route.shape);
     if (prompt) run(prompt);
   };
 
@@ -183,9 +192,20 @@ export default function AgentEvidence({ catalog, source = "mock", onRan, onReset
       live={live}
       starter={{ title: "Choose an OBO flow", blurb: "Every flow is deterministic. Pick All prompts to run one, or copy its exact label into the composer. Real choices include their deliberate refused control." }}
       picker={{ label: "All prompts", groups: [{ label: "Flow (run)", items: prompts.map((p) => ({ id: p.id, text: p.text, title: p.scenario ? `Tool: ${p.scenario.tool}; expected result: ${p.scenario.expect}` : "Runs the flow and its refused control", testId: `prompt-${p.id}`, onPick: () => run(p) })) }] }}
-      composer={{ kind: "chat", onSubmit: say, running: working, maxLength: 240, placeholder: "Ask for an OBO flow from All prompts…", history: turns.map((t) => t.you) }}
+      composer={{ kind: "chat", value: draft, onChange: setDraft, onSubmit: () => say(draft), running: working, maxLength: 240, placeholder: "Ask for an OBO flow from All prompts…", history: turns.map((t) => t.you) }}
     />
   );
+  const consoleNav = shellBar.nav ? (id) => {
+    // Story starts from Details and exits to the Console tab. Its shell's Console
+    // link must also leave Details, without remounting or replaying the run.
+    shellBar.nav.onSelect?.(id);
+    if (id === "agent" && !hidden) document.querySelector(".agent-lab-root > div:not([hidden]) [data-testid='extra-view-switch']")?.click();
+  } : undefined;
+  const consoleShellBar = { ...shellBar, nav: shellBar.nav ? { ...shellBar.nav, onSelect: consoleNav } : shellBar.nav };
+  const labPages = children ? <div className="agent-lab-pages" hidden={!hidden}><ShellBar {...consoleShellBar} />
+    <div className="accent-rule" aria-hidden="true" />
+    {children}
+  </div> : null;
   const evidence = (
     <EvidenceColumn
       labId={LAB}
@@ -200,17 +220,46 @@ export default function AgentEvidence({ catalog, source = "mock", onRan, onReset
       runKey={current?.id}
       onReplay={live.replay}
       JsonView={Json}
-      viewContent={source === "real" && live.shown.length ? { tokens: <RealTokensView shown={live.shown} /> } : {}}
-      lead={source === "real" ? <p className="hint">Real original subject and actor tokens stay server-side. Sequence, Movie reel, Topology and Flow distinguish observed replies from inferred gateway exchange and dispatch hops.</p> : undefined}
+      active={!hidden}
+      lead={source === "real" ? <p className="hint">The issued subject and actor tokens are intentionally shown raw and decoded for this demo; decoding does not verify their signatures. Sequence, Movie reel, Topology and Flow distinguish observed replies from inferred gateway exchange and dispatch hops.</p> : undefined}
       onSkip={live.skip}
       saveTurns={turns.filter((t) => t.runId === current?.run?.id)}
       real={source === "real"}
-      noViewText={source === "real" ? "The selected gateway New-token Evidence view is not on an independent Raw Real tab. Choose Tokens above for backend whoami claims, or Raw Real for the individual frames." : undefined}
+      noViewText={source === "real" ? "Choose Tokens for the issued subject and actor tokens and the gateway's backend-observed claims, or Raw Real frames for the individual calls." : undefined}
       // The legacy studio graph has different nodes from this run. The shared kit draws only observed hops instead.
       starterCast={source === "real" ? ["browser", "bff", "idp", "privilege", "mcp"] : ["browser", "bff", "idp", "gateway", "privilege", "mcp"]}
     >
-        {/* Raw Real frames and the Tokens view show only backend whoami claims. */}
+        {/* Passwords, client secrets and made-up control credentials never enter Evidence. */}
     </EvidenceColumn>
   );
-  return <AgentRunLayout labId={LAB} agent={agent} evidence={evidence} onStartOver={onStartOver} />;
+  // ConsoleViews publishes onFill(text), then sends once through this existing engine.
+  const ask = (text) => { say(text); setDraft(""); };
+  const consolePrompts = prompts.map((prompt) => ({ id: prompt.id, text: prompt.text }));
+  return <div className="agent-lab-root"><div hidden={hidden}><ConsoleViews
+    labId={LAB}
+    prompts={consolePrompts}
+    usedPrompts={turns.map((turn) => turn.you)}
+    busy={working}
+    onFill={setDraft}
+    onAsk={ask}
+    shellBar={consoleShellBar}
+    agent={agent}
+    run={{ hops: current?.hops || [], shown: live.shown, live, selected, onSelect: setSelected, onClose: () => setSelected(null), JsonView: Json, mode: source, runKey: current?.id }}
+    intro={{
+      title: "On-behalf-of Agent Console",
+      summary: "Choose an OBO flow. The agent performs its real or simulated token exchange and records the evidence from that one run.",
+      steps: [
+        { label: "You ask", text: "Pick a preset to fill Chat and send it, or copy an exact prompt and press Send." },
+        { label: "The agent exchanges", text: "PingFederate issues the subject token; Two Tokens separately issues the agent actor token." },
+        { label: "The gateway checks", text: "The gateway accepts or refuses the request before the backend is called." },
+        { label: "You inspect the run", text: "Activity and Active Tokens show this run. Show details opens every Evidence view." },
+      ],
+      apis: [
+        { term: "Token exchange", description: "RFC 8693 turns the person's ID token into the subject access token, with no actor in this exchange.", example: "POST <your PingFederate issuer>/as/token.oauth2" },
+        { term: "Two Tokens", description: "Authorization carries the subject access token; X-Actor-Token carries the separate client-credentials actor token.", example: "POST <your Privilege gateway>/mcp" },
+      ],
+    }}
+    layoutProps={{ onStartOver, evidence, agent }}
+    details={(slot) => <main id="agent-evidence-main" aria-label="Agent and Evidence">{slot}{detailsFooter}</main>}
+  /></div>{labPages}</div>;
 }

@@ -40,7 +40,8 @@ describe("What Privilege did in the page", () => {
   it("is on the page before a run, then shows the call's request, response and decisions", async () => {
     mockFetch();
     render(<App />);
-    fireEvent.click(await screen.findByTestId("tab-teaching"));
+    await screen.findByTestId("console-view");
+    fireEvent.click(within(document.querySelector(".agent-lab-root > div:not([hidden])")).getByTestId("nav-teaching"));
     await waitFor(() => expect(screen.getByRole("button", { name: "Cedar" })).toBeTruthy());
     expect(screen.getByTestId("gateway-trace")).toBeInTheDocument();
     expect(screen.getByTestId("gateway-trace-empty")).toBeInTheDocument();
