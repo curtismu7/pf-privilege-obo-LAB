@@ -26,22 +26,51 @@ function useNeutralProgress(enabled) {
   useEffect(() => {
     if (!enabled) return undefined;
     const text = "Run finished with an operational failure · not an authorization refusal";
+    const observedDocuments = new Map();
+    const watchWindow = (child) => {
+      if (!child || child === document || observedDocuments.has(child)) return;
+      const childObserver = new MutationObserver(fix);
+      childObserver.observe(child, { childList: true, subtree: true });
+      observedDocuments.set(child, childObserver);
+    };
     const fix = () => {
       document.querySelectorAll(".agent-lab-root [data-testid='console-progress-status']").forEach((progress) => {
         if (progress.dataset.state === "error" && progress.textContent === text) return;
         progress.dataset.state = "error";
         progress.textContent = text;
       });
-      document.querySelectorAll(".agent-lab-root [data-testid='agent-status']").forEach((chip) => {
-        if (chip.dataset.state === "bad" && chip.textContent === "Failed (operational error)") return;
-        chip.dataset.state = "bad";
-        chip.textContent = "Failed (operational error)";
+      for (const doc of new Set([document, ...observedDocuments.keys()].map((child) => child.querySelector?.(".agentcol")?.ownerDocument || child))) {
+        doc.querySelectorAll(".agent-lab-root :is(.agentcol__head, .agentcol-fold, .agentcol-away) .ev-tag, .agentcol-window .agentcol__head .ev-tag").forEach((chip) => {
+          if (chip.dataset.state === "bad" && chip.textContent === "Failed (operational error)") return;
+          chip.dataset.state = "bad";
+          chip.textContent = "Failed (operational error)";
+        });
+      }
+      document.querySelectorAll(".agent-lab-root .agentcol-away > button").forEach((button) => {
+        const name = button.getAttribute("aria-label")?.replace(/Refused|Ready|Done/, "Failed (operational error)");
+        if (name && name !== button.getAttribute("aria-label")) button.setAttribute("aria-label", name);
       });
     };
-    fix();
     const observer = new MutationObserver(fix);
     document.querySelectorAll(".agent-lab-root").forEach((root) => observer.observe(root, { childList: true, subtree: true }));
-    return () => observer.disconnect();
+    fix();
+    observer.observe(document.body, { childList: true, subtree: true });
+    // The portal's host moves out of this document, so discover the pop-out at
+    // its creation rather than trying to find that host later. The pinned kit
+    // uses the page's own window.open. Never look into another window's contents.
+    const open = window.open;
+    const openedOpen = (...args) => {
+      const child = open.apply(window, args);
+      try { watchWindow(child?.document); } catch { /* Cross-origin windows are not this lab's pop-out. */ }
+      return child;
+    };
+    window.open = openedOpen;
+    return () => {
+      observer.disconnect();
+      if (window.open === openedOpen) window.open = open;
+      observedDocuments.forEach((childObserver) => childObserver.disconnect());
+      observedDocuments.clear();
+    };
   }, [enabled]);
 }
 

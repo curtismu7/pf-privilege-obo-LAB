@@ -155,6 +155,53 @@ describe("Real Evidence secrecy and inferred backend token", () => {
     await waitFor(() => expect(screen.getByTestId("agent-status")).toHaveTextContent("Failed (operational error)"));
   });
 
+  it("folded and floating Agent presentations keep the operational-error label", async () => {
+    const run = realRun("actor");
+    run.ok = false;
+    run.frames = [{ n: 3, id: "actor-grant", state: "error", title: "Actor issuance failed", request: { method: "POST", url: "https://pf.example/as/token.oauth2" } }];
+    run.evidenceHops = buildRealEvidence({ shape: "actor", frames: run.frames });
+    setup("actor", run);
+    await screen.findByText(/finished with an error\. The Evidence column shows the operational failure/);
+    fireEvent.click(screen.getByRole("button", { name: "Fold the agent" }));
+    await waitFor(() => expect(within(screen.getByTestId("agent-fold")).getByText("Failed (operational error)")).toBeInTheDocument());
+    expect(screen.getByTestId("agent-fold")).not.toHaveTextContent("Refused");
+    fireEvent.click(screen.getByRole("button", { name: /Show the agent —/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Float the agent over the page" }));
+    await waitFor(() => expect(within(screen.getByTestId("agent-away")).getByText("Failed (operational error)")).toBeInTheDocument());
+    expect(screen.getByTestId("agent-away")).not.toHaveTextContent("Refused");
+    expect(screen.getByTestId("agent-away").querySelector("button")).toHaveAccessibleName(/Failed \(operational error\)/);
+    await waitFor(() => expect(screen.getByTestId("agent-status")).toHaveTextContent("Failed (operational error)"));
+  });
+
+  it("a popped-out Agent also keeps the operational-error label and accessible name", async () => {
+    const frame = document.createElement("iframe");
+    document.body.appendChild(frame);
+    const originalOpen = window.open;
+    const childWindow = { document: frame.contentDocument, closed: false, focus: vi.fn(), addEventListener: vi.fn(), removeEventListener: vi.fn(), close: vi.fn() };
+    const mockedOpen = vi.spyOn(window, "open").mockReturnValue(childWindow);
+    const run = realRun("actor");
+    run.ok = false;
+    run.frames = [{ n: 3, id: "actor-grant", state: "error", title: "Actor issuance failed", request: { method: "POST", url: "https://pf.example/as/token.oauth2" } }];
+    run.evidenceHops = buildRealEvidence({ shape: "actor", frames: run.frames });
+    setup("actor", run);
+    await screen.findByText(/finished with an error\. The Evidence column shows the operational failure/);
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    fireEvent.click(screen.getByRole("button", { name: "Open the agent in its own window" }));
+    const childStatus = frame.contentDocument.querySelector('[data-testid="agent-status"]');
+    await waitFor(() => expect(childStatus.textContent).toBe("Failed (operational error)"));
+    expect(childStatus.textContent).not.toContain("Refused");
+    await waitFor(() => expect(within(screen.getByTestId("agent-away")).getByText("Failed (operational error)")).toBeInTheDocument());
+    expect(screen.getByTestId("agent-away").querySelector("button")).toHaveAccessibleName(/Failed \(operational error\)/);
+    // Native Chromium verifies a later child-document update; jsdom observers
+    // are not consistent across a synthetic iframe's separate document.
+    cleanup();
+    expect(window.open).toBe(mockedOpen);
+    window.open = originalOpen;
+    mockedOpen.mockRestore();
+    expect(window.open).toBe(originalOpen);
+    frame.remove();
+  });
+
   it("a Mock refusal keeps its existing refusal wording", async () => {
     api({ id: "mock-denied", scenario: "happy-read", ok: false, http: 500, hops: [], evidenceHops: [{ n: 1, kind: "gateway-check", from: "gateway", to: "privilege", verdict: "deny", title: "Explicit deny", response: { status: 500 } }] });
     render(<AgentEvidence catalog={{ scenarios }} source="mock" onRan={() => {}} />);
