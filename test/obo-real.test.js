@@ -375,6 +375,28 @@ test("an empty actor issuance response is a checked error, not a Bearer undefine
   assert.equal(hits["/gw/mcp"], beforeDoor);
 });
 
+test("What changed compares sub with the subject and client_id with the actor", async () => {
+  const { diffTokenClaims } = await import("../server/src/tokenClaimComparison.js");
+  const comparison = diffTokenClaims({
+    subject: { sub: "person", client_id: "subject-client", act: { sub: "original-actor" } },
+    actor: { sub: "agent", client_id: "agent-client" },
+    backend: { sub: "person", clientId: "agent-client", actor: { sub: "original-actor" } },
+    shape: "actor",
+  });
+  const rows = Object.fromEntries(comparison.rows.map((row) => [row.name, row]));
+  assert.equal(rows.sub.status, "Unchanged");
+  assert.equal(rows.sub.incoming.subject, "person");
+  assert.equal(rows.sub.incoming.actor, "agent", "the actor value stays visible without replacing the subject comparison");
+  assert.equal(rows.sub.outgoing, "person");
+  assert.equal(rows.client_id.status, "Unchanged");
+  assert.equal(rows.client_id.incoming.subject, "subject-client");
+  assert.equal(rows.client_id.incoming.actor, "agent-client");
+  assert.equal(rows.client_id.outgoing, "agent-client");
+  assert.equal(rows.act.status, "Unchanged");
+  assert.deepEqual(rows.act.incoming.subject, { sub: "original-actor" });
+  assert.equal(rows.act.incoming.actor, "not present in the token the lab sent");
+});
+
 test("What changed compares only named claim values and never guesses missing backend claims", async () => {
   const { diffTokenClaims } = await import("../server/src/tokenClaimComparison.js");
   const original = { sub: "person", aud: "gateway", scope: "mcp old:read", iss: "https://issuer.example", client_id: "agent", act: { sub: "old-actor" }, exp: 1234, header: "never-publish" };
@@ -392,7 +414,7 @@ test("What changed compares only named claim values and never guesses missing ba
   assert.equal(added.status, "Added");
   assert.equal(added.incoming.subject, "not present in the token the lab sent");
   const actor = diffTokenClaims({ subject: { sub: "person" }, actor: { sub: "agent", scope: "mcp" }, backend: { sub: "person", actor: { sub: "agent" } }, shape: "actor" });
-  assert.deepEqual(actor.rows.map((row) => [row.name, row.status]), [["sub", "Changed"], ["aud", "Not reported"], ["scope", "Not reported"], ["iss", "Not reported"], ["client_id", "Not reported"], ["act", "Added"]]);
+  assert.deepEqual(actor.rows.map((row) => [row.name, row.status]), [["sub", "Unchanged"], ["aud", "Not reported"], ["scope", "Not reported"], ["iss", "Not reported"], ["client_id", "Not reported"], ["act", "Added"]]);
   const actorScope = diffTokenClaims({ subject: { sub: "person" }, actor: { sub: "agent", scope: "mcp" }, backend: { actor: { sub: "agent" }, scope: "mcp" }, shape: "actor" });
   assert.equal(actorScope.rows.find((row) => row.name === "scope").status, "Added");
   assert.equal(actorScope.rows.find((row) => row.name === "scope").incoming.actor, "mcp");

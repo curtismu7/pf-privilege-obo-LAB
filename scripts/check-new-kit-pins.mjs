@@ -1,16 +1,17 @@
 #!/usr/bin/env node
 // Verify the shared kits vendored for the Console + Agent/Evidence standard.
-// Pinned canonical: curtismu7/AI-DEMO-Standalone@c158c981435e20eaa5cad645f411a09dac91660e.
-// KIT_PIN_SOURCE may point at a checkout of that commit; CI otherwise reads its raw public files.
+// Agent Run carries PR #1247's full-height columns; the other kits stay at the
+// original standard. KIT_PIN_SOURCE_<KIT> overrides an individual source checkout.
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const pin = 'c158c981435e20eaa5cad645f411a09dac91660e';
-const source = process.env.KIT_PIN_SOURCE;
-const raw = `https://raw.githubusercontent.com/curtismu7/AI-DEMO-Standalone/${pin}/`;
+const basePin = 'c158c981435e20eaa5cad645f411a09dac91660e';
+const agentRunPin = '6d0e6a7749a42176270ddfe58fc4a5d6d7a38b3d';
+const pinFor = (kit) => kit === 'agent-run' ? agentRunPin : basePin;
+const rawFor = (kit) => `https://raw.githubusercontent.com/curtismu7/AI-DEMO-Standalone/${pinFor(kit)}/`;
 const kits = [
   ['agent-run', 'web/src/agent-run', 'agent-run.sha256'],
   ['evidence', 'web/src/evidence', 'evidence.sha256'],
@@ -26,14 +27,16 @@ const kits = [
 const failures = [];
 const sha = (data) => createHash('sha256').update(data).digest('hex');
 const local = (rel) => readFileSync(join(root, rel));
-async function pinned(file) {
+async function pinned(kit, file) {
+  const pin = pinFor(kit);
+  const source = process.env[`KIT_PIN_SOURCE_${kit.toUpperCase().replaceAll('-', '_')}`] || process.env.KIT_PIN_SOURCE;
   if (source) {
     const { execFileSync } = await import('node:child_process');
     const actual = execFileSync('git', ['-C', source, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
-    if (actual !== pin) throw new Error(`KIT_PIN_SOURCE is ${actual}, not the pinned ${pin}; use git -C <canonical> worktree add <path> ${pin}`);
+    if (actual !== pin) throw new Error(`${kit} source is ${actual}, not the pinned ${pin}; use git -C <canonical> worktree add <path> ${pin}`);
     return readFileSync(join(source, 'shared', file));
   }
-  const response = await fetch(`${raw}shared/${file}`);
+  const response = await fetch(`${rawFor(kit)}shared/${file}`);
   if (!response.ok) throw new Error(`${response.status} ${file}`);
   return Buffer.from(await response.arrayBuffer());
 }
@@ -41,31 +44,31 @@ for (const [kit, target, manifest, nested = [], unpinned = {}] of kits) {
   for (const [name, rel] of Object.entries(unpinned)) {
     try {
       const destination = join(target, rel);
-      if (sha(local(destination)) !== sha(await pinned(`${kit}/${name}`))) failures.push(`${destination}: differs from the pinned source`);
+      if (sha(local(destination)) !== sha(await pinned(kit, `${kit}/${name}`))) failures.push(`${destination}: differs from the pinned source`);
     } catch (error) { failures.push(`${target}/${rel}: ${error.message}`); }
   }
   if (!manifest) continue;
   const pinPath = join(target, manifest);
   let expected;
-  try { expected = kit === 'error-boundary' ? local(pinPath) : await pinned(`${kit}/${manifest}`); } catch (error) { failures.push(`${pinPath}: ${error.message}`); continue; }
+  try { expected = kit === 'error-boundary' ? local(pinPath) : await pinned(kit, `${kit}/${manifest}`); } catch (error) { failures.push(`${pinPath}: ${error.message}`); continue; }
   if (kit === 'error-boundary') {
     for (const [rel, hash] of new Map(String(expected).split('\n').map((line) => line.match(/^([0-9a-f]{64})  (.+)$/)).filter(Boolean).map((m) => [m[2], m[1]]))) {
       try { if (sha(local(join(target, rel))) !== hash) failures.push(`${target}/${rel}: hash differs`); } catch { failures.push(`${target}/${rel}: missing`); }
     }
-    try { if (sha(local(join(target, 'ErrorBoundary.jsx'))) !== sha(await pinned(`${kit}/ErrorBoundary.jsx`))) failures.push(`${target}/ErrorBoundary.jsx: differs from the pinned source`); } catch (error) { failures.push(error.message); }
+    try { if (sha(local(join(target, 'ErrorBoundary.jsx'))) !== sha(await pinned(kit, `${kit}/ErrorBoundary.jsx`))) failures.push(`${target}/ErrorBoundary.jsx: differs from the pinned source`); } catch (error) { failures.push(error.message); }
     continue;
   }
   const entries = new Map(String(expected).split('\n').map((line) => line.match(/^([0-9a-f]{64})  (.+)$/)).filter(Boolean).map((m) => [kit === 'json' ? m[2].replace('shared/json/', '') : m[2], m[1]]));
   if (kit === 'json') {
-    try { if (sha(local(join(target, 'JsonPane.css'))) !== sha(await pinned('json/JsonPane.css'))) failures.push(`${target}/JsonPane.css: differs from the pinned source`); } catch (error) { failures.push(error.message); }
+    try { if (sha(local(join(target, 'JsonPane.css'))) !== sha(await pinned(kit, 'json/JsonPane.css'))) failures.push(`${target}/JsonPane.css: differs from the pinned source`); } catch (error) { failures.push(error.message); }
   }
   const documentation = kit === 'json' || Object.keys(unpinned).length ? new Set() : new Set(['README.md', ...(kit.startsWith('diagram-kit/') ? [] : nested.filter((dir) => !dir.includes('/')).map((dir) => `${dir}/README.md`))]);
   for (const doc of documentation) {
-    try { if (sha(local(join(target, doc))) !== sha(await pinned(`${kit}/${doc}`))) failures.push(`${target}/${doc}: differs from the pinned source`); } catch (error) { failures.push(`${target}/${doc}: ${error.message}`); }
+    try { if (sha(local(join(target, doc))) !== sha(await pinned(kit, `${kit}/${doc}`))) failures.push(`${target}/${doc}: differs from the pinned source`); } catch (error) { failures.push(`${target}/${doc}: ${error.message}`); }
   }
   if (kit === 'top-menu') {
     for (const file of ['page-scroll-cursor.svg', 'pageScroll.test.jsx', 'topMenuResetContract.test.jsx']) {
-      try { if (sha(local(join(target, file))) !== sha(await pinned(`${kit}/${file}`))) failures.push(`${target}/${file}: differs from the pinned source`); } catch (error) { failures.push(`${target}/${file}: ${error.message}`); }
+      try { if (sha(local(join(target, file))) !== sha(await pinned(kit, `${kit}/${file}`))) failures.push(`${target}/${file}: differs from the pinned source`); } catch (error) { failures.push(`${target}/${file}: ${error.message}`); }
     }
   }
   if (!entries.size) failures.push(`${pinPath}: has no pinned files`);
