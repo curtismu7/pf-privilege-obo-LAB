@@ -8,15 +8,20 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const pin = "7ef5533a29f9798fa8d3698edda88f6a36294c36";
-const source = process.env.KIT_PIN_SOURCE;
+const agentRunPin = "6d0e6a7749a42176270ddfe58fc4a5d6d7a38b3d";
+const mockPin = "c158c981435e20eaa5cad645f411a09dac91660e";
+const source = process.env.KIT_PIN_SOURCE_AGENT_RUN || process.env.KIT_PIN_SOURCE;
+const mockSource = process.env.KIT_PIN_SOURCE_MOCK || process.env.KIT_PIN_SOURCE;
 const temp = await mkdtemp(join(tmpdir(), "pfo-console-kit-"));
 const lab = join(temp, "lab");
 const web = join(lab, "web");
 const shared = join(temp, "shared", "agent-run");
 
 async function canonical(relative) {
-  if (source) return readFile(join(source, relative));
+  const mock = relative.startsWith("agent-ui-mocks/");
+  const pin = mock ? mockPin : agentRunPin;
+  const checkout = mock ? mockSource : source;
+  if (checkout) return readFile(join(checkout, relative));
   const origin = "https://raw.githubusercontent.com/curtismu7";
   const response = await fetch(`${origin}/AI-DEMO-Standalone/${pin}/${relative}`, { signal: AbortSignal.timeout(30_000) });
   if (!response.ok) throw new Error(`Pinned kit download failed (${response.status}): ${relative}`);
@@ -24,9 +29,13 @@ async function canonical(relative) {
 }
 
 try {
+  if (mockSource) {
+    const actual = execFileSync("git", ["-C", mockSource, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    if (actual !== mockPin) throw new Error(`Console Mock source is ${actual}, not the pinned ${mockPin}`);
+  }
   if (source) {
     const actual = execFileSync("git", ["-C", source, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
-    if (actual !== pin) throw new Error(`KIT_PIN_SOURCE is ${actual}, not the pinned ${pin}`);
+    if (actual !== agentRunPin) throw new Error(`Agent Run source is ${actual}, not the pinned ${agentRunPin}`);
     await cp(join(source, "shared", "agent-run"), shared, { recursive: true });
   } else {
     const manifest = String(await canonical("shared/agent-run/agent-run.sha256"));

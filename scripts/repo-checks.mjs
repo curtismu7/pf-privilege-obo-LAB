@@ -50,7 +50,7 @@ function walk(dir, out = []) {
 // patterns they enforce (org names, attribution lines); skip them the same way.
 const VENDORED_ALLOWED = new Set(["standalone-ui.css", "demo-kit-conformance.mjs", "check-no-ai-attribution.sh", "check-ui-standard.sh", "safety.js", "FloatingDialog.jsx", "floating-dialog.css", "floating-dialog.test.jsx", "geometry.js", "useFloatingPanel.js", "TalkTrackDialog.jsx"]); // the shared floating-dialog components mention their origin (AI-DEMO2) in comments by design; they are pinned by sha
 // These newly vendored kits also keep their canonical provenance comments. The complete byte-for-byte pin check is scripts/check-new-kit-pins.mjs.
-const NEW_PINNED_KIT_DIRS = ["web/src/agent-run/", "web/src/evidence/", "web/src/diagram-kit/", "web/src/top-menu/", "web/src/error-boundary/", "server/src/vendor/", "server/test/"];
+const NEW_PINNED_KIT_DIRS = ["web/src/agent-run/", "web/src/evidence/", "web/src/diagram-kit/", "web/src/top-menu/", "web/src/floating-dialog/", "web/src/error-boundary/", "server/src/vendor/", "server/test/"];
 
 let files = 0;
 for (const file of walk(root)) {

@@ -107,18 +107,17 @@ export default function App() {
   const currentTab = tab;
   // Reset belongs to the lab, not to the presence of an Agent conversation turn:
   // Raw Real frames and Teaching + logs can own a run while the Agent is empty.
-  // Desktop TopMenu also emits this event after onReset; the pending request
-  // makes the Agent's resulting Start-over callback share the same reset.
+  // The shared TopMenu emits lab:top-menu-reset after onReset on both surfaces;
+  // the pending request makes the Agent's resulting Start-over callback share it.
   const resetRequest = useRef(null);
   const reset = useCallback(() => {
     if (resetRequest.current) return resetRequest.current;
     resetRequest.current = Promise.resolve();
     setActiveScenario(null);
     ran(undefined);
-    // Invalidate every run view before the server reset travels. The lab event
-    // also reaches an Agent on the phone layout, whose menu has no own bridge.
+    // Invalidate every run view before the server reset travels. TopMenu owns
+    // the shared Agent Start-over event for both its desktop and sheet surfaces.
     window.dispatchEvent(new CustomEvent("pfo:reset"));
-    window.dispatchEvent(new CustomEvent("lab:top-menu-reset"));
     resetRequest.current = fetch("/api/reset", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })
       .catch(() => null)
       .finally(() => { resetRequest.current = null; });

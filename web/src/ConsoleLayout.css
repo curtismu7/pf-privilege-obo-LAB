@@ -1,9 +1,5 @@
 /* Lab-owned empty/Reset workspace; the pinned Console CSS and run dimensions stay unchanged. */
-.console-view[data-run="empty"] .console-journey { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.console-view[data-run="empty"] .console-journey li { padding-top: 7px; padding-bottom: 7px; }
-.console-view[data-run="empty"] .console-journey li span { display: none; }
-.console-view[data-run="empty"] .console-diagram__canvas { height: 160px !important; }
-.console-view[data-run="empty"] .console-diagram__resize { display: none; }
+.console-view[data-run="empty"] .console-diagram__canvas { height: 240px !important; }
 .console-view[data-run="empty"] .console-grid { --console-row-height: clamp(170px, 24dvh, 240px) !important; --console-panel-height: clamp(170px, 24dvh, 240px) !important; }
 .console-view[data-run="empty"] .console-collapsible { --console-panel-height: clamp(170px, 24dvh, 240px) !important; }
 .console-view[data-run="empty"] .console-chat { height: var(--console-row-height); }

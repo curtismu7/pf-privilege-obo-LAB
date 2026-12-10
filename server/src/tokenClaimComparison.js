@@ -39,10 +39,10 @@ export function diffTokenClaims({ subject, actor, backend, shape } = {}) {
   const incoming = { subject: backendClaims(originalSubject), actor: originalActor ? backendClaims(originalActor) : null };
   const outgoing = backendClaims(backend);
   const rows = CLAIMS.map(([name]) => {
-    // In the two-token shape, only sub and client_id come from the actor token;
-    // its scope/audience do not describe the subject's replacement. The actor
-    // token's sub does not imply an act that was already in the subject token.
-    const before = actor && (name === "sub" || name === "client_id") ? incoming.actor[name] : incoming.subject[name];
+    // In the two-token shape, only client_id identifies the actor. Subject
+    // identity stays on the subject token; the actor's sub belongs to act.
+    // Neither token's scope/audience describes the subject's replacement.
+    const before = actor && name === "client_id" ? incoming.actor[name] : incoming.subject[name];
     const after = outgoing[name];
     // A backend omission is not evidence of removal. No current projection can
     // claim an actually reported absence, so this deliberately has no Removed.

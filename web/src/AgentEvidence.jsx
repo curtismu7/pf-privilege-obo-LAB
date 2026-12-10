@@ -12,6 +12,7 @@ import ShellBar from "./top-menu/ShellBar.jsx";
 import Json from "./components/JsonPane.jsx";
 import { governanceOf } from "./agent-run/governance.js";
 import { matchPrompt, promptsFor } from "./promptRouter.js";
+import { consoleDefaultGraph, consoleGraph } from "./consoleDiagram.js";
 
 
 const LAB = "pf-privilege-obo";
@@ -104,6 +105,25 @@ export default function AgentEvidence({ catalog = { scenarios: [] }, source = "m
   const [selected, setSelected] = useState(null);
   const [generation, setGeneration] = useState(0);
   const [draft, setDraft] = useState("");
+  const [consoleWidth, setConsoleWidth] = useState(1200);
+  const [consoleLayout, setConsoleLayout] = useState(null);
+  const [canvasGeneration, setCanvasGeneration] = useState(0);
+  // Console and Details use different canvas mounts. Observe each mount rather
+  // than whichever node a one-time effect found before opening Details.
+  const watchConsoleWidth = (canvas) => {
+    const width = canvas?.clientWidth || 1200;
+    setConsoleWidth(width);
+    setConsoleLayout(canvas ? `${width}px` : "hidden");
+    setCanvasGeneration((value) => value + 1);
+    if (!canvas || typeof ResizeObserver === "undefined") return undefined;
+    const observer = new ResizeObserver(([entry]) => {
+      const next = entry.contentRect.width;
+      setConsoleWidth(next);
+      setConsoleLayout(`${next}px`);
+    });
+    observer.observe(canvas);
+    return () => observer.disconnect();
+  };
   // The same logical run goes from a pending zero-hop state to its completed
   // evidence. Key that transition so the shared hook reveals the finished hops;
   // EvidenceColumn keeps current.id for its diagram-position persistence.
@@ -227,6 +247,7 @@ export default function AgentEvidence({ catalog = { scenarios: [] }, source = "m
 
   const say = (text) => {
     if (activeRef.current) return;
+    setDraft("");
     const route = matchPrompt(text, prompts);
     if (route.kind === "unknown") {
       setTurns((ts) => [...ts, { id: `note-${Date.now()}`, you: text, status: "note", text: "Pick a scenario from All prompts. I run only the exact flows listed there; nothing was started." }]);
@@ -303,19 +324,24 @@ export default function AgentEvidence({ catalog = { scenarios: [] }, source = "m
         {/* Passwords, client secrets and made-up control credentials never enter Evidence. */}
     </EvidenceColumn>
   );
-  // ConsoleViews publishes onFill(text), then sends once through this existing engine.
-  const ask = (text) => { say(text); setDraft(""); };
+  // ConsoleViews sends a filled preset through the mounted Agent composer.
   const consolePrompts = prompts.map((prompt) => ({ id: prompt.id, text: prompt.text }));
+  // A pending run has no evidence, so it gets no supplied default graph. Its
+  // completed evidence replaces that empty canvas on this mount's run key;
+  // keeping the default graph mounted here would retain its 465px coordinates.
+  const diagramGraph = current ? (current.hops.length ? consoleGraph(current.hops, consoleWidth) : null)
+    : consoleDefaultGraph(source === "real");
   return <div className="agent-lab-root"><div hidden={hidden}><ConsoleViews
     labId={LAB}
+    graph={diagramGraph}
     prompts={consolePrompts}
     usedPrompts={turns.map((turn) => turn.you)}
     busy={working}
     onFill={setDraft}
-    onAsk={ask}
     shellBar={consoleShellBar}
     agent={agent}
-    run={{ hops: current?.hops || [], shown: live.shown, live, selected, onSelect: setSelected, onClose: () => setSelected(null), JsonView: Json, mode: source, runKey: current?.id }}
+    run={{ hops: current?.hops || [], shown: live.shown, live, selected, onSelect: setSelected, onClose: () => setSelected(null), JsonView: Json, mode: source, runKey: `${canvasGeneration}-${consoleLayout ?? "measuring"}` }}
+    onConsoleWidth={watchConsoleWidth}
     intro={{
       title: "On-behalf-of Agent Console",
       summary: "Choose an OBO flow. The agent performs its real or simulated token exchange and records the evidence from that one run.",
@@ -330,7 +356,8 @@ export default function AgentEvidence({ catalog = { scenarios: [] }, source = "m
         { term: "Two Tokens", description: "Authorization carries the subject access token; X-Actor-Token carries the separate client-credentials actor token.", example: "POST <your Privilege gateway>/mcp" },
       ],
     }}
-    layoutProps={{ onStartOver, evidence, agent }}
+    onStartOver={onStartOver}
+    evidence={evidence}
     details={(slot) => <main id="agent-evidence-main" aria-label="Agent and Evidence">{slot}{detailsFooter}</main>}
   /></div>{labPages}</div>;
 }
