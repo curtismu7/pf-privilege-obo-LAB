@@ -9,7 +9,6 @@ mkdirSync(join(dir, 'shared'));
 const scratch = join(dir, 'shared');
 try {
   cpSync('server/src/vendor', join(scratch, 'hop-detail'), { recursive: true });
-  cpSync('server/test/hopDetail.test.mjs', join(scratch, 'hop-detail', 'hopDetail.test.mjs'));
   cpSync('web/src/evidence', join(scratch, 'evidence'), { recursive: true });
   const result = spawnSync(process.execPath, ['--test', '--test-reporter=spec', 'hopDetail.test.mjs'], { cwd: join(scratch, 'hop-detail'), stdio: 'inherit' });
   process.exitCode = result.status ?? 1;

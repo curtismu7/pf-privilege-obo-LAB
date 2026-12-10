@@ -1,8 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { render, screen, fireEvent, waitFor, cleanup, within } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, cleanup, within, act } from "@testing-library/react";
 import React from "react";
 import App from "../web/src/App.jsx";
-import { consoleGraph } from "../web/src/consoleDiagram.js";
+import { consoleDefaultGraph, consoleGraph } from "../web/src/consoleDiagram.js";
 import { buildMockEvidence, buildRealEvidence } from "../server/src/evidenceHops.js";
 import { readFileSync } from "node:fs";
 // Relative repository paths also work in the kit runner's temporary checkout.
@@ -87,6 +87,42 @@ describe("the pinned Console first standard", () => {
     expect(await screen.findByTestId("step-detail")).toHaveTextContent("Mock sign-in");
     expect(screen.getByTestId("evidence-count").textContent).toBe("1 of 1 hops");
     expect(calls.filter((c) => c.path === "/api/run")).toHaveLength(1);
+  });
+
+  it("measures a fresh run canvas when returning from Details", async () => {
+    const previousObserver = global.ResizeObserver;
+    const observed = [];
+    global.ResizeObserver = class {
+      constructor(callback) { this.callback = callback; this.target = null; this.connected = true; observed.push(this); }
+      observe(target) { if (!target) throw new TypeError("ResizeObserver requires a canvas element"); this.target = target; }
+      disconnect() { this.connected = false; /* Retain detached nodes for mount assertions. */ }
+      unobserve() {}
+    };
+    try {
+      api();
+      render(<App />);
+      await screen.findByTestId("console-view");
+      fireEvent.click(screen.getByTestId("console-prompt-mock-happy-read"));
+      await screen.findByText(/OBO happy path \(read tier\).*finished/);
+      const first = screen.getByTestId("console-diagram-canvas");
+      await waitFor(() => expect(observed.some((entry) => entry.target === first && entry.callback.toString().includes("setConsoleWidth"))).toBe(true));
+      await waitFor(() => expect(observed.some((entry) => entry.target === first && entry.connected)).toBe(true));
+      fireEvent.click(screen.getByRole("button", { name: "Show details" }));
+      await screen.findByTestId("evidence-column");
+      fireEvent.click(screen.getByRole("button", { name: "Console view" }));
+      const returned = await screen.findByTestId("console-diagram-canvas");
+      expect(returned).not.toBe(first);
+      await waitFor(() => expect(observed.some((entry) => entry.target === returned && entry.connected && entry.callback.toString().includes("setConsoleWidth"))).toBe(true));
+      await waitFor(() => expect(observed.filter((entry) => entry.target?.isConnected && entry.connected && entry.callback.toString().includes("setConsoleWidth")).length).toBe(1));
+      const measure = observed.findLast((entry) => entry.target === returned && entry.connected && entry.callback.toString().includes("setConsoleWidth"));
+      await act(async () => { measure.callback([{ contentRect: { width: 1514 } }]); });
+      await waitFor(() => expect(document.querySelector('[data-testid="tp-node-idp"]')?.parentElement.style.transform).toMatch(/^translate\(622px,\s?0px\)$/));
+      fireEvent.click(screen.getByTestId("console-prompt-mock-happy-read"));
+      await waitFor(() => expect(screen.getAllByText(/OBO happy path \(read tier\).*finished/).length).toBe(2));
+      expect(screen.getByTestId("tp-node-idp").parentElement.style.transform).toMatch(/^translate\(622px,\s?0px\)$/);
+      await act(async () => { measure.callback([{ contentRect: { width: 1014 } }]); });
+      await waitFor(() => expect(screen.getByTestId("tp-node-idp").parentElement.style.transform).toMatch(/^translate\(372px,\s?0px\)$/));
+    } finally { global.ResizeObserver = previousObserver; }
   });
 
   it("replaces the diagram and evidence when a second different prompt runs", async () => {
@@ -178,6 +214,23 @@ describe("the pinned Console first standard", () => {
     expect(await screen.findByTestId("console-view")).toBeTruthy();
   });
 
+  it("draws neutral protocol actors before a run, without inventing evidence", async () => {
+    const calls = api();
+    render(<App />);
+    await screen.findByTestId("console-view");
+    const canvas = await screen.findByTestId("topology-canvas");
+    expect(within(canvas).getByTestId("tp-node-bff")).toBeTruthy();
+    expect(within(canvas).getByTestId("tp-node-mcp")).toBeTruthy();
+    expect(consoleDefaultGraph(false).edges.every((edge) => edge.pending && edge.source && edge.target)).toBe(true);
+    expect(consoleDefaultGraph(false).edges.every((edge) => !/^h\d+$/.test(edge.id))).toBe(true);
+    expect(canvas.querySelectorAll('[data-testid^="tp-node-"][data-state="deny"]')).toHaveLength(0);
+    expect(screen.queryByTestId("console-progress-status")).toBeNull();
+    expect(screen.getByTestId("tokens-empty")).toBeTruthy();
+    expect(calls.some((call) => call.path === "/api/run")).toBe(false);
+    expect(consoleDefaultGraph(false).nodes.every((node) => node.x != null && node.y != null)).toBe(true);
+    expect(consoleDefaultGraph(true).nodes.map((node) => node.id)).toEqual(["bff", "idp", "privilege", "mcp"]);
+  });
+
   it("spreads the actual OBO actors across the Console canvas without changing evidence", () => {
     const hops = [hop, { ...hop, n: 2, from: "bff", to: "privilege" }, { ...hop, n: 3, from: "bff", to: "privilege" }, { ...hop, n: 4, from: "privilege", to: "mcp" }];
     const graph = consoleGraph(hops);
@@ -197,9 +250,14 @@ describe("the pinned Console first standard", () => {
     expect(graph.edges.map((edge) => [edge.source, edge.target, edge.hop.n])).toEqual([
       ["bff", "idp", 1], ["bff", "privilege", 2], ["bff", "privilege", 3], ["privilege", "mcp", 4],
     ]);
+    const identity = consoleGraph([hop, { ...hop, n: 2 }], 1510);
+    expect(identity.edges.every((edge) => !consoleDefaultGraph(false).edges.some((neutral) => neutral.id === edge.id))).toBe(true);
+    expect(identity.edges.map((edge) => [edge.sourceHandle, edge.targetHandle, edge.sag])).toEqual([["s-b", "t-b", 28], ["s-b", "t-b", 28]]);
     const phone = consoleGraph(hops, 305);
     expect(phone.nodes.every((node) => node.x === undefined && node.y === undefined)).toBe(true);
-    expect(phone.edges).toEqual(graph.edges);
+    const routeEvidence = ({ source, target, hop }) => ({ source, target, hop });
+    expect(phone.edges.map(routeEvidence)).toEqual(graph.edges.map(routeEvidence));
+    expect(phone.edges.every((edge) => edge.sourceHandle === undefined && edge.targetHandle === undefined && edge.sag === undefined)).toBe(true);
   });
 
   it("keeps ordinary Mock's two gateways apart across the full canvas", () => {
@@ -212,23 +270,17 @@ describe("the pinned Console first standard", () => {
     });
   });
 
-  it("retains empty/Reset sizing around the lab-owned diagram adapter", () => {
+  it("retains empty/Reset sizing around the canonical Console", () => {
     const surface = readFileSync(resolve(import.meta.dirname, "../web/src/RealTokenSurface.jsx"), "utf8");
-    expect(surface).toMatch(/import ConsoleViews from "\.\/AgentConsoleViews\.jsx"/);
-    expect(surface).not.toMatch(/import ConsoleViews from "\.\/agent-run\/ConsoleViews\.jsx"/);
+    expect(surface).toMatch(/import ConsoleViews from "\.\/agent-run\/ConsoleViews\.jsx"/);
+    expect(surface).not.toMatch(/AgentConsoleViews/);
   });
 
-  it("confines the lab Console adapter to imports and the topology layout key", () => {
-    const pinned = readFileSync(resolve(process.cwd(), "../web/src/agent-run/ConsoleViews.jsx"), "utf8");
-    const actual = readFileSync(resolve(process.cwd(), "../web/src/AgentConsoleViews.jsx"), "utf8");
-    expect(actual).toContain('runKey={`${run?.runKey}-${topologyLayoutKey || "default"}`}');
-    const restored = actual
-      .replace(/\/\/ Lab integration[\s\S]*?import "\.\/agent-run\/console\.css";/, 'import "./console.css";')
-      .replace(/"\/src\//g, '"../').replace(/"\.\/agent-run\//g, '"./')
-      .replaceAll(", topologyLayoutKey", "")
-      .replace('runKey={`${run?.runKey}-${topologyLayoutKey || "default"}`}', "runKey={run?.runKey}")
-      .replace(" intro={intro} topologyLayoutKey={topologyLayoutKey}", " intro={intro}");
-    expect(restored).toBe(pinned);
+  it("renders the canonical layout and wires Start over through the lab wrapper's layoutProps", () => {
+    const app = readFileSync(resolve(import.meta.dirname, "../web/src/AgentEvidence.jsx"), "utf8");
+    const surface = readFileSync(resolve(import.meta.dirname, "../web/src/RealTokenSurface.jsx"), "utf8");
+    expect(app).toMatch(/onStartOver=\{onStartOver\}/);
+    expect(surface).toMatch(/<ConsoleViews \{\.\.\.props\} layoutProps=\{\{ onStartOver: props\.onStartOver, evidence: props\.evidence, agent: props\.agent \}\}/);
   });
 
   it("hides issued subject and actor tokens and shows the same server comparison in Console and Details", async () => {

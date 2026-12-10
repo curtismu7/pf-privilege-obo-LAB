@@ -8,7 +8,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const pin = "7ef5533a29f9798fa8d3698edda88f6a36294c36";
+const pin = "c158c981435e20eaa5cad645f411a09dac91660e";
 const source = process.env.KIT_PIN_SOURCE;
 const temp = await mkdtemp(join(tmpdir(), "pfo-console-kit-"));
 const lab = join(temp, "lab");

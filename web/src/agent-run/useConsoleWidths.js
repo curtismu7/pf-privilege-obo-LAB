@@ -169,10 +169,16 @@ export default function useConsoleWidths(labId, { traceCollapsed = false, tokens
   return { grid, handles, template, wide };
 }
 
+// A wide window that is short (a laptop): the Console trims its unsized evidence and working row so the prompt box and Send stay on the
+// first screen (owner 2026-12-09). Saved sizes and the agreed 240/200px diagram defaults still win.
+export const useShortScreen = () => useMediaQuery("(min-width: 1101px) and (max-height: 900px)");
 export function useEvidenceHeight(labId, panel, collapsed) {
   const key = `agentRun.console-height:${labId}:${panel}`;
+  const stacked = useMediaQuery("(max-width: 1100px)");
+  const short = useShortScreen();
+  const initialHeight = stacked ? 600 : short ? 300 : 420;
   const [height, setHeight] = useState(() => {
-    try { const value = Number(localStorage.getItem(key)); return value >= 200 && value <= 900 ? value : 600; } catch { return 600; }
+    try { const value = Number(localStorage.getItem(key)); return value >= 200 && value <= 900 ? value : initialHeight; } catch { return initialHeight; }
   });
   const stopDrag = useRef(() => {});
   useEffect(() => () => stopDrag.current(), []);
@@ -185,7 +191,7 @@ export function useEvidenceHeight(labId, panel, collapsed) {
     className: "console-height-resize", role: "separator", tabIndex: collapsed ? -1 : 0,
     "aria-label": `Resize ${panel} height`, "aria-orientation": "horizontal", "aria-disabled": collapsed ? "true" : undefined,
     "aria-valuemin": 200, "aria-valuemax": 900, "aria-valuenow": height, "aria-valuetext": `${height} pixel ${panel} height`,
-    title: `Drag or use arrow keys to resize ${panel}`, onDoubleClick: () => { if (!collapsed) resize(600); },
+    title: `Drag or use arrow keys to resize ${panel}`, onDoubleClick: () => { if (!collapsed) resize(initialHeight); },
     onKeyDown: (event) => {
       if (collapsed) return;
       const next = event.key === "ArrowUp" ? height - (event.shiftKey ? 80 : 40)
@@ -212,11 +218,19 @@ export function useEvidenceHeight(labId, panel, collapsed) {
   return { height, handle };
 }
 
-export function useDiagramHeight() {
-  const [height, setHeight] = useState(360);
+export function useDiagramHeight(labId) {
+  const phone = useMediaQuery("(max-width: 1100px)");
+  const key = `agentRun.console-diagram-height:${labId}`;
+  const [height, setHeight] = useState(() => {
+    try { const value = Number(localStorage.getItem(key)); return value >= 160 && value <= 720 ? value : phone ? 200 : 240; } catch { return phone ? 200 : 240; }
+  });
   const stopDrag = useRef(() => {});
   useEffect(() => () => stopDrag.current(), []);
-  const resize = (next) => setHeight(Math.max(160, Math.min(720, Math.round(next))));
+  const resize = (next) => {
+    const value = Math.max(160, Math.min(720, Math.round(next)));
+    setHeight(value);
+    try { localStorage.setItem(key, String(value)); } catch { /* page only */ }
+  };
   const onKeyDown = (event) => {
     const steps = { ArrowUp: -40, ArrowDown: 40, Home: 160, End: 720 };
     if (!(event.key in steps)) return;
