@@ -6,6 +6,7 @@
 Bring the one open Console branch up to AI-DEMO-Standalone `c158c981` while retaining main's original-token secrecy, comparison evidence and Real/Mock workflows. Only desktop 1600×1000 is verified this pass; phone work is skipped on the owner's 2026-12-10 word.
 
 ## Acceptance criteria
+0. `check-agent-standard 26.elkjs` is `BLOCKED: owner`: canonical checker only reads `web/package.json`, but this single-package app already pins elkjs 0.12.2 at its root. Do not create a divergent duplicate manifest or edit the checker.
 1. A normal merge leaves lab main `f7499d1` an ancestor of the final PR head; never rebase or force-push.
 2. `agent-run`, `evidence`, `diagram-kit` (+ subkits), `hop-detail`, `top-menu`, `story` and every companion they import match canonical main byte for byte, including their manifests. No vendored edits.
 3. `check-agent-standard.mjs --enforce --root <worktree parent> --lab pf-privilege-obo-LAB` reports 24–28 PASS. The supported scoped UI-patterns invocation is clean for this lab's pages.
